@@ -11,6 +11,7 @@ export const defaultSystemConfig = {
   address: 'Lagos, Nigeria',
   supportHours: 'Monday - Friday, 9:00 AM - 5:00 PM',
   shippingMessage: 'Orders are carefully prepared within 1 to 3 business days. Standard delivery usually arrives within 3 to 7 business days.',
+  shippingRates: [],
   returnWindowDays: 14,
   newsletterEnabled: true,
   categories: ['Lace', 'Atampa', 'Passion', 'Shadda', 'Cotton', 'Hijab', 'Abaya'],
@@ -34,6 +35,20 @@ const systemConfigSchema = new mongoose.Schema(
     address: { type: String, trim: true, maxlength: 240 },
     supportHours: { type: String, trim: true, maxlength: 160 },
     shippingMessage: { type: String, trim: true, maxlength: 500 },
+    shippingRates: {
+      type: [{
+        state: { type: String, required: true, trim: true, maxlength: 80 },
+        fee: { type: Number, required: true, min: 0 },
+      }],
+      default: [],
+      validate: {
+        validator: (rates) => {
+          const states = rates.map((rate) => rate.state.trim().toLowerCase());
+          return new Set(states).size === states.length;
+        },
+        message: 'Shipping states must be unique',
+      },
+    },
     returnWindowDays: { type: Number, min: 0, max: 365 },
     newsletterEnabled: { type: Boolean, default: true },
     categories: {

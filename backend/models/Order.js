@@ -24,6 +24,7 @@ const orderSchema = new mongoose.Schema(
       email: { type: String, required: true, lowercase: true },
       phone: { type: String, required: true },
       address: { type: String, required: true },
+      state: { type: String, required: false, default: '' },
     },
     items: [orderItemSchema],
     total: {
@@ -31,6 +32,8 @@ const orderSchema = new mongoose.Schema(
       required: true,
       min: 0,
     },
+    subtotal: { type: Number, min: 0 },
+    shippingFee: { type: Number, min: 0, default: 0 },
     status: {
       type: String,
       enum: ['pending', 'paid', 'shipped', 'delivered', 'cancelled'],

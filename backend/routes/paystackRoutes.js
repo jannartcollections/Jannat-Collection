@@ -2,6 +2,7 @@ import express from 'express';
 import crypto from 'crypto';
 import Order from '../models/Order.js';
 import Product from '../models/Product.js';
+import SystemConfig from '../models/SystemConfig.js';
 import { optionalProtect } from '../middleware/authMiddleware.js';
 
 const router = express.Router();
@@ -21,8 +22,9 @@ const paystackRequest = async (path, options = {}) => {
   return data.data;
 };
 
-const calculateOrder = async (items) => {
+const calculateOrder = async (items, state) => {
   if (!Array.isArray(items) || !items.length) throw new Error('At least one item is required');
+  if (!state?.trim()) throw new Error('Delivery state is required');
   const products = await Product.find({ _id: { $in: items.map((item) => item.productId) }, isActive: true });
   const productMap = new Map(products.map((product) => [String(product._id), product]));
   const normalizedItems = items.map((item) => {
@@ -33,15 +35,19 @@ const calculateOrder = async (items) => {
     }
     return { productId: product._id, name: product.name, price: product.price, quantity };
   });
-  const total = normalizedItems.reduce((sum, item) => sum + item.price * item.quantity, 0);
-  return { items: normalizedItems, total };
+  const subtotal = normalizedItems.reduce((sum, item) => sum + item.price * item.quantity, 0);
+  const config = await SystemConfig.findOne({ key: 'default' }).lean();
+  const shippingRate = (config?.shippingRates || []).find((rate) => rate.state.toLowerCase() === state.trim().toLowerCase());
+  if (!shippingRate) throw new Error('Delivery is not currently available in the selected state');
+  const shippingFee = Number(shippingRate.fee);
+  return { items: normalizedItems, subtotal, shippingFee, total: subtotal + shippingFee };
 };
 
 router.post('/initialize', optionalProtect, async (req, res) => {
   const { email, customer, items } = req.body;
 
-  if (!email || !customer?.name || !customer?.phone || !customer?.address) {
-    return res.status(400).json({ message: 'Email and amount are required' });
+  if (!email || !customer?.name || !customer?.phone || !customer?.address || !customer?.state) {
+    return res.status(400).json({ message: 'Email, delivery address, and state are required' });
   }
 
   if (!process.env.PAYSTACK_SECRET_KEY || process.env.PAYSTACK_SECRET_KEY.startsWith('your_')) {
@@ -49,7 +55,7 @@ router.post('/initialize', optionalProtect, async (req, res) => {
   }
 
   try {
-    const orderData = await calculateOrder(items);
+    const orderData = await calculateOrder(items, customer.state);
     const paymentAmount = Math.round(orderData.total * 100);
     const order = await Order.create({
       user: req.user?._id || null,

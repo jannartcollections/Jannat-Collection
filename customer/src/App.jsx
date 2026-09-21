@@ -14,6 +14,12 @@ const resolveApiUrl = () => {
 
 const API_URL = resolveApiUrl();
 const defaultStoreCategories = ['Lace', 'Atampa', 'Passion', 'Shadda', 'Cotton', 'Hijab', 'Abaya'];
+const nigerianStates = [
+  'Abia', 'Adamawa', 'Akwa Ibom', 'Anambra', 'Bauchi', 'Bayelsa', 'Benue', 'Borno', 'Cross River', 'Delta',
+  'Ebonyi', 'Edo', 'Ekiti', 'Enugu', 'Gombe', 'Imo', 'Jigawa', 'Kaduna', 'Kano', 'Katsina', 'Kebbi', 'Kogi',
+  'Kwara', 'Lagos', 'Nasarawa', 'Niger', 'Ogun', 'Ondo', 'Osun', 'Oyo', 'Plateau', 'Rivers', 'Sokoto',
+  'Taraba', 'Yobe', 'Zamfara', 'Federal Capital Territory',
+];
 const normalizeCategoryName = (category) => String(category ?? '').trim().toLowerCase().replace(/[^a-z0-9]+/g, ' ');
 const categoryMatches = (productCategory, selectedCategory) => {
   const productValue = normalizeCategoryName(productCategory);
@@ -33,6 +39,14 @@ const categoryMatches = (productCategory, selectedCategory) => {
     && [...selectedSet].every((token) => productSet.has(token));
 };
 const formatAmount = (amount) => `₦${Number(amount || 0).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const resolveAvatarUrl = (avatar) => avatar?.startsWith('/')
+  ? `${API_URL.replace('/api', '')}${avatar}`
+  : avatar;
+const getUserInitials = (user) => user?.name
+  ?.split(' ')
+  .map((namePart) => namePart[0])
+  .join('')
+  .toUpperCase() || user?.email?.[0]?.toUpperCase() || 'U';
 
 const profileTabs = ['Profile', 'Purchase History', 'Complaints', 'Settings'];
 
@@ -61,6 +75,9 @@ export default function App() {
     address: 'Lagos, Nigeria',
   });
   const [profileImage, setProfileImage] = useState('');
+  const [profileImageFile, setProfileImageFile] = useState(null);
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [profileMessage, setProfileMessage] = useState('');
   const [complaint, setComplaint] = useState({ name: '', email: '', subject: '', message: '' });
   const [newsletterEmail, setNewsletterEmail] = useState('');
   const [cart, setCart] = useState([]);
@@ -72,6 +89,7 @@ export default function App() {
     email: '',
     phone: '',
     address: '',
+    state: '',
   });
   const [checkoutError, setCheckoutError] = useState('');
   const [paymentResult, setPaymentResult] = useState(null);
@@ -82,6 +100,7 @@ export default function App() {
   const [searchTerm, setSearchTerm] = useState('');
   const [activeInfoPage, setActiveInfoPage] = useState('');
   const [storeCategories, setStoreCategories] = useState(defaultStoreCategories);
+  const [shippingRates, setShippingRates] = useState([]);
   const collectionRef = useRef(null);
 
   const categoryOptions = useMemo(() => {
@@ -113,6 +132,7 @@ export default function App() {
           : defaultStoreCategories;
 
         setStoreCategories(nextCategories);
+        setShippingRates(Array.isArray(config.shippingRates) ? config.shippingRates : []);
       } catch (error) {
         console.error('Failed to load store categories:', error);
       }
@@ -434,6 +454,8 @@ export default function App() {
         ...prev,
         name: userData.name || '',
         email: userData.email || '',
+        phone: userData.phone || '',
+        address: userData.address || '',
       }));
       setCheckoutDetails((prev) => ({
         ...prev,
@@ -442,12 +464,7 @@ export default function App() {
         phone: userData.phone || prev.phone,
         address: userData.address || prev.address,
       }));
-      const initials = userData.name
-        ?.split(' ')
-        .map((n) => n[0])
-        .join('')
-        .toUpperCase() || userData.email[0].toUpperCase();
-      setProfileImage(initials);
+      setProfileImage(resolveAvatarUrl(userData.avatar) || getUserInitials(userData));
       if (openSupportAfterLogin) {
         setOpenSupportAfterLogin(false);
         setActiveInfoPage('');
@@ -500,7 +517,67 @@ export default function App() {
     if (!file) return;
 
     const imageUrl = URL.createObjectURL(file);
+    setProfileImageFile(file);
     setProfileImage(imageUrl);
+  };
+
+  const handleSaveProfile = async (event) => {
+    event.preventDefault();
+    const token = localStorage.getItem('authToken');
+    if (!token) {
+      setProfileMessage('Please log in to update your profile.');
+      return;
+    }
+    if (!profileForm.name.trim()) {
+      setProfileMessage('Full name is required.');
+      return;
+    }
+
+    setProfileSaving(true);
+    setProfileMessage('');
+    try {
+      let avatar = currentUser?.avatar || '';
+      if (profileImageFile) {
+        const fileData = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result);
+          reader.onerror = reject;
+          reader.readAsDataURL(profileImageFile);
+        });
+        const uploadResponse = await fetch(`${API_URL}/upload`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ file: fileData, filename: profileImageFile.name }),
+        });
+        const uploadData = await uploadResponse.json();
+        if (!uploadResponse.ok) throw new Error(uploadData.message || 'Profile image upload failed');
+        avatar = uploadData.url;
+      }
+
+      const response = await fetch(`${API_URL}/auth/profile`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          name: profileForm.name,
+          phone: profileForm.phone,
+          address: profileForm.address,
+          avatar,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || 'Profile update failed');
+
+      localStorage.setItem('currentUser', JSON.stringify(data.user));
+      setCurrentUser(data.user);
+      setProfileImage(resolveAvatarUrl(data.user.avatar) || getUserInitials(data.user));
+      setProfileImageFile(null);
+      setProfileMessage('✓ Profile updated successfully');
+      setTimeout(() => setProfileMessage(''), 3000);
+    } catch (error) {
+      setProfileMessage(error.message || 'Profile update failed');
+    } finally {
+      setProfileSaving(false);
+    }
   };
 
   const handleLogin = async (e) => {
@@ -541,6 +618,8 @@ export default function App() {
         ...prev,
         name: data.user.name || '',
         email: data.user.email || '',
+        phone: data.user.phone || '',
+        address: data.user.address || '',
       }));
       setCheckoutDetails((prev) => ({
         ...prev,
@@ -550,12 +629,7 @@ export default function App() {
         address: data.user.address || prev.address,
       }));
 
-      const initials = data.user.name
-        ?.split(' ')
-        .map((n) => n[0])
-        .join('')
-        .toUpperCase() || data.user.email[0].toUpperCase();
-      setProfileImage(initials);
+      setProfileImage(resolveAvatarUrl(data.user.avatar) || getUserInitials(data.user));
       if (openSupportAfterLogin) {
         setOpenSupportAfterLogin(false);
         setActiveInfoPage('');
@@ -615,8 +689,8 @@ export default function App() {
   const handleCheckout = async (event) => {
     event.preventDefault();
 
-    if (!checkoutDetails.name || !checkoutDetails.email || !checkoutDetails.phone || !checkoutDetails.address) {
-      setCheckoutError('Please provide your name, email, phone number and delivery address.');
+    if (!checkoutDetails.name || !checkoutDetails.email || !checkoutDetails.phone || !checkoutDetails.address || !checkoutDetails.state) {
+      setCheckoutError('Please provide your name, email, phone number, delivery address and state.');
       return;
     }
 
@@ -783,7 +857,19 @@ export default function App() {
         );
       case 'Settings':
         return (
-          <div className="settings-panel">
+          <form className="settings-panel" onSubmit={handleSaveProfile}>
+            {profileMessage && (
+              <div style={{
+                padding: '12px 14px',
+                marginBottom: '14px',
+                borderRadius: '8px',
+                fontSize: '0.9rem',
+                background: profileMessage.includes('✓') ? '#eaf7ee' : '#fef1ee',
+                color: profileMessage.includes('✓') ? '#1e7d49' : '#b44232',
+              }}>
+                {profileMessage}
+              </div>
+            )}
             <div className="avatar-upload-box">
               {typeof profileImage === 'string' && profileImage.length <= 2 ? (
                 <div className="profile-avatar large">{profileImage}</div>
@@ -808,7 +894,8 @@ export default function App() {
                 Email
                 <input
                   value={profileForm.email}
-                  onChange={(e) => setProfileForm({ ...profileForm, email: e.target.value })}
+                  readOnly
+                  aria-readonly="true"
                 />
               </label>
               <label>
@@ -826,7 +913,10 @@ export default function App() {
                 />
               </label>
             </div>
-          </div>
+            <button className="primary-btn" type="submit" disabled={profileSaving}>
+              {profileSaving ? 'Updating profile...' : 'Update profile'}
+            </button>
+          </form>
         );
       default:
         return (
@@ -1259,7 +1349,13 @@ export default function App() {
               <label>Full name<input value={checkoutDetails.name} onChange={(event) => setCheckoutDetails({ ...checkoutDetails, name: event.target.value })} required /></label>
               <label>Email address<input type="email" value={checkoutDetails.email} onChange={(event) => setCheckoutDetails({ ...checkoutDetails, email: event.target.value })} required /></label>
               <label>Phone number<input type="tel" value={checkoutDetails.phone} onChange={(event) => setCheckoutDetails({ ...checkoutDetails, phone: event.target.value })} required /></label>
-              <label>Delivery address<textarea rows="3" value={checkoutDetails.address} onChange={(event) => setCheckoutDetails({ ...checkoutDetails, address: event.target.value })} placeholder="Street, city, state" required /></label>
+              <label>Delivery state<select value={checkoutDetails.state} onChange={(event) => setCheckoutDetails({ ...checkoutDetails, state: event.target.value })} required><option value="">Select your state</option>{nigerianStates.map((state) => <option key={state} value={state}>{state}</option>)}</select></label>
+              <label>Delivery address<textarea rows="3" value={checkoutDetails.address} onChange={(event) => setCheckoutDetails({ ...checkoutDetails, address: event.target.value })} placeholder="Street and city" required /></label>
+              <div className="cart-summary checkout-summary">
+                <div className="cart-summary-row"><span>Subtotal:</span><span>{formatAmount(cart.reduce((sum, item) => sum + item.price * item.quantity, 0))}</span></div>
+                <div className="cart-summary-row"><span>Shipping:</span><span>{formatAmount(shippingRates.find((rate) => rate.state.toLowerCase() === checkoutDetails.state.toLowerCase())?.fee)}</span></div>
+                <div className="cart-summary-row cart-summary-total"><span>Total:</span><span>{formatAmount(cart.reduce((sum, item) => sum + item.price * item.quantity, 0) + (shippingRates.find((rate) => rate.state.toLowerCase() === checkoutDetails.state.toLowerCase())?.fee || 0))}</span></div>
+              </div>
               <button className="primary-btn full-width" type="submit">Place order</button>
             </form>
           </div>

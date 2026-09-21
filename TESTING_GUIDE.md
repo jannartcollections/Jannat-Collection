@@ -1,3 +1,9 @@
+# Shipping payment checkout
+
+Before testing Paystack checkout, open the admin **Settings** page and add at least one Nigerian state with a non-negative shipping fee. In the customer cart, select that state during checkout. The displayed shipping fee and final total should equal the configured state fee plus the product subtotal.
+
+The backend calculates the fee again when `POST /api/paystack/initialize` is called. A request with an unconfigured state must be rejected, and the created order must store `customer.state`, `subtotal`, `shippingFee`, and the final `total`. Paystack verification must match the final total, not the product subtotal.
+
 # Jannat Collection - Quick Testing Guide
 
 ## System Status

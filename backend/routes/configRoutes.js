@@ -34,6 +34,7 @@ router.get('/public', async (req, res) => {
       address: config.address,
       supportHours: config.supportHours,
       shippingMessage: config.shippingMessage,
+      shippingRates: config.shippingRates || [],
       returnWindowDays: config.returnWindowDays,
       newsletterEnabled: config.newsletterEnabled,
       categories: Array.isArray(config.categories) && config.categories.length
@@ -71,6 +72,7 @@ router.patch('/', protect, adminOnly, async (req, res) => {
     'address',
     'supportHours',
     'shippingMessage',
+    'shippingRates',
     'returnWindowDays',
     'newsletterEnabled',
     'categories',
@@ -82,6 +84,19 @@ router.patch('/', protect, adminOnly, async (req, res) => {
     if (field in req.body) {
       if (field === 'categories' && Array.isArray(req.body.categories)) {
         updates[field] = [...new Set(req.body.categories.map((item) => String(item).trim()).filter(Boolean))];
+      } else if (field === 'shippingRates' && Array.isArray(req.body.shippingRates)) {
+        const rates = req.body.shippingRates.map((rate) => ({
+          state: String(rate.state || '').trim(),
+          fee: Number(rate.fee),
+        }));
+        if (rates.some((rate) => !rate.state || !Number.isFinite(rate.fee) || rate.fee < 0)) {
+          return res.status(400).json({ message: 'Shipping rates must have a state and a non-negative fee' });
+        }
+        const states = rates.map((rate) => rate.state.toLowerCase());
+        if (new Set(states).size !== states.length) {
+          return res.status(400).json({ message: 'Shipping states must be unique' });
+        }
+        updates[field] = rates;
       } else {
         updates[field] = req.body[field];
       }

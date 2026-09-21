@@ -15,6 +15,12 @@ const resolveApiUrl = () => {
 
 const API_URL = resolveApiUrl();
 const defaultCategoryOptions = ['Lace', 'Atampa', 'Passion', 'Shadda', 'Cotton', 'Hijab', 'Abaya'];
+const nigerianStates = [
+  'Abia', 'Adamawa', 'Akwa Ibom', 'Anambra', 'Bauchi', 'Bayelsa', 'Benue', 'Borno', 'Cross River', 'Delta',
+  'Ebonyi', 'Edo', 'Ekiti', 'Enugu', 'Gombe', 'Imo', 'Jigawa', 'Kaduna', 'Kano', 'Katsina', 'Kebbi', 'Kogi',
+  'Kwara', 'Lagos', 'Nasarawa', 'Niger', 'Ogun', 'Ondo', 'Osun', 'Oyo', 'Plateau', 'Rivers', 'Sokoto',
+  'Taraba', 'Yobe', 'Zamfara', 'Federal Capital Territory',
+];
 const formatAmount = (amount) => `₦${Number(amount || 0).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const formatCurrency = (amount) => formatAmount(amount);
 
@@ -135,6 +141,8 @@ export default function App() {
   const [systemConfigSaving, setSystemConfigSaving] = useState(false);
   const [systemConfigMessage, setSystemConfigMessage] = useState('');
   const [newCategory, setNewCategory] = useState('');
+  const [newShippingState, setNewShippingState] = useState('');
+  const [newShippingFee, setNewShippingFee] = useState('');
 
   const categoryOptions = useMemo(() => {
     const configCategories = Array.isArray(systemConfig?.categories) ? systemConfig.categories : [];
@@ -810,9 +818,9 @@ export default function App() {
                     <div>
                       <strong>Order #{order._id.slice(-6).toUpperCase()}</strong>
                       <span>{order.user?.name || order.customer?.name || 'Guest customer'} · {order.items.length} item{order.items.length === 1 ? '' : 's'}</span>
-                      <small>{order.customer?.address || 'No delivery address recorded'}</small>
+                      <small>{order.customer?.state ? `${order.customer.state} · ` : ''}{order.customer?.address || 'No delivery address recorded'}</small>
                     </div>
-                    <strong className="order-total">{formatCurrency(order.total)}</strong>
+                    <div><strong className="order-total">{formatCurrency(order.total)}</strong><small style={{ display: 'block' }}>{order.subtotal != null ? `Subtotal ${formatCurrency(order.subtotal)} · Shipping ${formatCurrency(order.shippingFee)}` : 'Shipping breakdown unavailable'}</small></div>
                   </div>
                   <div className="order-card-footer">
                     <span className="payment-state">Payment: {order.paymentStatus}</span>
@@ -851,7 +859,7 @@ export default function App() {
                   </div>
                   <div className="order-card-footer">
                     <span className="payment-state">Payment: {order.paymentStatus}</span>
-                    <span>{order.customer?.address || 'No delivery address recorded'}</span>
+                    <span>{order.customer?.state ? `${order.customer.state} · ` : ''}{order.customer?.address || 'No delivery address recorded'}{order.subtotal != null ? ` · Subtotal ${formatCurrency(order.subtotal)} · Shipping ${formatCurrency(order.shippingFee)}` : ''}</span>
                     <select className={`order-status-select status-select-${order.status}`} value={order.status} onChange={(e) => updateOrderStatus(order._id, e.target.value)}>
                       <option value="pending">Pending</option>
                       <option value="paid">Paid</option>
@@ -985,6 +993,35 @@ export default function App() {
                     <label>Shipping message<textarea rows="2" value={systemConfig.shippingMessage || ''} onChange={(e) => setSystemConfig({...systemConfig, shippingMessage: e.target.value})} maxLength="500" /></label>
                     <label>Return window (days)<input type="number" value={systemConfig.returnWindowDays || 14} onChange={(e) => setSystemConfig({...systemConfig, returnWindowDays: Math.max(0, parseInt(e.target.value) || 0)})} min="0" max="365" /></label>
                     <label style={{display: 'flex', alignItems: 'center', gap: '8px'}}><input type="checkbox" checked={systemConfig.newsletterEnabled} onChange={(e) => setSystemConfig({...systemConfig, newsletterEnabled: e.target.checked})} /> Enable newsletter</label>
+                  </fieldset>
+
+                  <fieldset className="settings-section">
+                    <legend>Shipping Rates by State</legend>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 160px auto', gap: '8px', marginBottom: '12px' }}>
+                      <select value={newShippingState} onChange={(e) => setNewShippingState(e.target.value)}>
+                        <option value="">Select a state</option>
+                        {nigerianStates.filter((state) => !(systemConfig.shippingRates || []).some((rate) => rate.state === state)).map((state) => <option key={state} value={state}>{state}</option>)}
+                      </select>
+                      <input type="number" min="0" step="0.01" placeholder="Fee (NGN)" value={newShippingFee} onChange={(e) => setNewShippingFee(e.target.value)} />
+                      <button className="primary-btn" type="button" onClick={() => {
+                        const fee = Number(newShippingFee);
+                        if (!newShippingState || !Number.isFinite(fee) || fee < 0) return;
+                        setSystemConfig({ ...systemConfig, shippingRates: [...(systemConfig.shippingRates || []), { state: newShippingState, fee }] });
+                        setNewShippingState('');
+                        setNewShippingFee('');
+                      }}>Add rate</button>
+                    </div>
+                    <div className="live-list">
+                      {(systemConfig.shippingRates || []).length === 0 ? <p className="empty-state">No delivery states configured yet.</p> : (systemConfig.shippingRates || []).map((rate, index) => (
+                        <div className="live-item" key={rate.state}>
+                          <strong>{rate.state}</strong>
+                          <div className="live-item-end" style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                            <input type="number" min="0" step="0.01" value={rate.fee} onChange={(e) => setSystemConfig({ ...systemConfig, shippingRates: systemConfig.shippingRates.map((item, itemIndex) => itemIndex === index ? { ...item, fee: Number(e.target.value) } : item) })} />
+                            <button type="button" className="delete-btn" onClick={() => setSystemConfig({ ...systemConfig, shippingRates: systemConfig.shippingRates.filter((_, itemIndex) => itemIndex !== index) })}>Remove</button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
                   </fieldset>
 
                   <fieldset className="settings-section">
