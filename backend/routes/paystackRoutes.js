@@ -43,6 +43,41 @@ const calculateOrder = async (items, state) => {
   return { items: normalizedItems, subtotal, shippingFee, total: subtotal + shippingFee };
 };
 
+const decrementOrderStock = async (order) => {
+  if (order.stockDecremented) return true;
+  const claimed = await Order.findOneAndUpdate(
+    { _id: order._id, stockDecremented: false },
+    { $set: { stockDecremented: true } },
+    { new: true }
+  );
+  if (!claimed) return true;
+
+  const decrementedItems = [];
+  try {
+    for (const item of order.items) {
+      const updated = await Product.findOneAndUpdate(
+        { _id: item.productId, isActive: true, stock: { $gte: item.quantity } },
+        { $inc: { stock: -item.quantity } },
+        { new: true }
+      );
+      if (!updated) throw new Error(`Insufficient stock for ${item.name}`);
+      decrementedItems.push(item);
+    }
+  } catch (error) {
+    for (const item of decrementedItems) {
+      await Product.updateOne(
+        { _id: item.productId },
+        { $inc: { stock: item.quantity } }
+      ).catch(() => {});
+    }
+    await Order.updateOne({ _id: order._id }, { $set: { stockDecremented: false } });
+    throw error;
+  }
+
+  order.stockDecremented = true;
+  return true;
+};
+
 router.post('/initialize', optionalProtect, async (req, res) => {
   const { email, customer, items } = req.body;
 
@@ -97,6 +132,7 @@ router.get('/verify/:reference', async (req, res) => {
       return res.status(400).json({ message: 'Payment details do not match the order' });
     }
     if (payment.status === 'success') {
+      await decrementOrderStock(order);
       order.paymentStatus = 'paid';
       order.status = 'paid';
       await order.save();
@@ -116,7 +152,10 @@ router.post('/webhook', async (req, res) => {
     const order = await Order.findOne({ paymentReference: data.reference });
     if (order && data.currency === order.paymentCurrency && Number(data.amount) === order.paymentAmount) {
       order.paymentStatus = event === 'charge.success' ? 'paid' : 'failed';
-      if (event === 'charge.success') order.status = 'paid';
+      if (event === 'charge.success') {
+        await decrementOrderStock(order);
+        order.status = 'paid';
+      }
       await order.save();
     }
   }

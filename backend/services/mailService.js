@@ -10,7 +10,6 @@ const getTransporter = () => nodemailer.createTransport({
   pool: true,
   family: 4,
   tls: {
-    rejectUnauthorized: false,
     minVersion: 'TLSv1.2',
   },
   maxConnections: 2,

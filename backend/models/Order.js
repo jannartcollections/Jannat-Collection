@@ -59,6 +59,11 @@ const orderSchema = new mongoose.Schema(
       default: 0,
       min: 0,
     },
+    stockDecremented: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
   },
   { timestamps: true }
 );

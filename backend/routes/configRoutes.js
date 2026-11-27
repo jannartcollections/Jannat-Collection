@@ -82,7 +82,12 @@ router.patch('/', protect, adminOnly, async (req, res) => {
   const updates = {};
   for (const field of allowedFields) {
     if (field in req.body) {
-      if (field === 'categories' && Array.isArray(req.body.categories)) {
+      if (field === 'currency') {
+        if (String(req.body.currency).trim().toUpperCase() !== 'NGN') {
+          return res.status(400).json({ message: 'Currency must be NGN' });
+        }
+        updates.currency = 'NGN';
+      } else if (field === 'categories' && Array.isArray(req.body.categories)) {
         updates[field] = [...new Set(req.body.categories.map((item) => String(item).trim()).filter(Boolean))];
       } else if (field === 'shippingRates' && Array.isArray(req.body.shippingRates)) {
         const rates = req.body.shippingRates.map((rate) => ({

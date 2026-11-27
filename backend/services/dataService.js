@@ -1,7 +1,5 @@
 import Product from '../models/Product.js';
 
-let inMemoryProducts = [];
-
 let dbAvailable = false;
 
 export const setDbAvailable = (available) => {
@@ -10,70 +8,38 @@ export const setDbAvailable = (available) => {
 
 export const isDbAvailable = () => dbAvailable;
 
-export const getAllProducts = async () => {
-  try {
-    if (dbAvailable) {
-      return await Product.find({ isActive: true }).sort({ createdAt: -1 });
-    }
-  } catch (error) {
-    console.log('DB unavailable, using in-memory data');
-  }
-  return inMemoryProducts;
+export const getAllProducts = async ({ page = 1, limit = 24 } = {}) => {
+  if (!dbAvailable) throw new Error('Database unavailable');
+  const safePage = Math.max(1, Number(page) || 1);
+  const safeLimit = Math.min(100, Math.max(1, Number(limit) || 24));
+  const [products, total] = await Promise.all([
+    Product.find({ isActive: true })
+      .select('name description price category stock images featured sizes colors isActive createdAt')
+      .sort({ createdAt: -1 })
+      .skip((safePage - 1) * safeLimit)
+      .limit(safeLimit)
+      .lean(),
+    Product.countDocuments({ isActive: true }),
+  ]);
+  return { products, pagination: { page: safePage, limit: safeLimit, total, pages: Math.ceil(total / safeLimit) } };
 };
 
 export const getProductById = async (id) => {
-  try {
-    if (dbAvailable) {
-      return await Product.findById(id);
-    }
-  } catch (error) {
-    console.log('DB unavailable, using in-memory data');
-  }
-  return inMemoryProducts.find((p) => p._id === id);
+  if (!dbAvailable) throw new Error('Database unavailable');
+  return Product.findById(id).lean();
 };
 
 export const createProduct = async (productData) => {
-  try {
-    if (dbAvailable) {
-      return await Product.create(productData);
-    }
-  } catch (error) {
-    console.log('DB unavailable, using in-memory data');
-  }
-  const newProduct = { _id: Date.now().toString(), ...productData };
-  inMemoryProducts.push(newProduct);
-  return newProduct;
+  if (!dbAvailable) throw new Error('Database unavailable');
+  return Product.create(productData);
 };
 
 export const updateProduct = async (id, productData) => {
-  try {
-    if (dbAvailable) {
-      return await Product.findByIdAndUpdate(id, productData, { new: true });
-    }
-  } catch (error) {
-    console.log('DB unavailable, using in-memory data');
-  }
-  const index = inMemoryProducts.findIndex((p) => p._id === id);
-  if (index >= 0) {
-    inMemoryProducts[index] = { ...inMemoryProducts[index], ...productData };
-    return inMemoryProducts[index];
-  }
-  return null;
+  if (!dbAvailable) throw new Error('Database unavailable');
+  return Product.findByIdAndUpdate(id, productData, { new: true, runValidators: true });
 };
 
 export const deleteProduct = async (id) => {
-  try {
-    if (dbAvailable) {
-      return await Product.findByIdAndDelete(id);
-    }
-  } catch (error) {
-    console.log('DB unavailable, using in-memory data');
-  }
-  const index = inMemoryProducts.findIndex((p) => p._id === id);
-  if (index >= 0) {
-    const deleted = inMemoryProducts[index];
-    inMemoryProducts.splice(index, 1);
-    return deleted;
-  }
-  return null;
+  if (!dbAvailable) throw new Error('Database unavailable');
+  return Product.findByIdAndDelete(id);
 };

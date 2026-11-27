@@ -13,6 +13,7 @@ const resolveApiUrl = () => {
 };
 
 const API_URL = resolveApiUrl();
+const API_BASE_URL = API_URL.replace(/\/api$/i, '');
 const defaultStoreCategories = ['Lace', 'Atampa', 'Passion', 'Shadda', 'Cotton', 'Hijab', 'Abaya'];
 const nigerianStates = [
   'Abia', 'Adamawa', 'Akwa Ibom', 'Anambra', 'Bauchi', 'Bayelsa', 'Benue', 'Borno', 'Cross River', 'Delta',
@@ -40,7 +41,7 @@ const categoryMatches = (productCategory, selectedCategory) => {
 };
 const formatAmount = (amount) => `₦${Number(amount || 0).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const resolveAvatarUrl = (avatar) => avatar?.startsWith('/')
-  ? `${API_URL.replace('/api', '')}${avatar}`
+  ? `${API_BASE_URL}${avatar}`
   : avatar;
 const getUserInitials = (user) => user?.name
   ?.split(' ')
@@ -52,6 +53,9 @@ const profileTabs = ['Profile', 'Purchase History', 'Complaints', 'Settings'];
 
 export default function App() {
   const [products, setProducts] = useState([]);
+  const [productsLoading, setProductsLoading] = useState(true);
+  const [productsError, setProductsError] = useState('');
+  const [serverWaking, setServerWaking] = useState(false);
   const [activeTab, setActiveTab] = useState('Profile');
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [showLoginModal, setShowLoginModal] = useState(false);
@@ -121,24 +125,37 @@ export default function App() {
   }, [isDarkMode]);
 
   useEffect(() => {
-    const fetchStoreConfig = async () => {
+    let wakingTimer;
+    const fetchStoreData = async () => {
+      setProductsLoading(true);
+      setProductsError('');
+      setServerWaking(false);
+      wakingTimer = window.setTimeout(() => setServerWaking(true), 4000);
       try {
-        const response = await fetch(`${API_URL.replace('/api', '')}/api/config/public`);
-        if (!response.ok) return;
-
-        const config = await response.json();
+        const [configResponse, productsResponse] = await Promise.all([
+          fetch(`${API_URL}/config/public`),
+          fetch(`${API_URL}/products?page=1&limit=24`),
+        ]);
+        if (!configResponse.ok) throw new Error('Store configuration could not be loaded');
+        if (!productsResponse.ok) throw new Error(productsResponse.status === 503 ? 'The store database is waking up. Please try again.' : 'Products could not be loaded');
+        const [config, productData] = await Promise.all([configResponse.json(), productsResponse.json()]);
         const nextCategories = Array.isArray(config.categories) && config.categories.length
           ? config.categories
           : defaultStoreCategories;
-
         setStoreCategories(nextCategories);
         setShippingRates(Array.isArray(config.shippingRates) ? config.shippingRates : []);
+        setProducts(Array.isArray(productData) ? productData : (productData.products || []));
       } catch (error) {
-        console.error('Failed to load store categories:', error);
+        setProductsError(error.message || 'Failed to load the store');
+      } finally {
+        window.clearTimeout(wakingTimer);
+        setServerWaking(false);
+        setProductsLoading(false);
       }
     };
 
-    fetchStoreConfig();
+    fetchStoreData();
+    return () => window.clearTimeout(wakingTimer);
   }, []);
 
   useEffect(() => {
@@ -324,7 +341,7 @@ export default function App() {
             {(newestProducts.length ? newestProducts : products).slice(0, 8).map((product) => (
               <article className="product-card" key={product._id || product.id} onClick={() => openProductPreview(product)}>
                 <div className="product-image">
-                  <img src={product.images?.[0]?.startsWith('/') ? `${API_URL.replace('/api', '')}${product.images[0]}` : (product.images?.[0] || 'https://via.placeholder.com/300x400?text=No+Image')} alt={product.name} />
+                  <img loading="lazy" width="300" height="400" src={product.images?.[0]?.startsWith('/') ? `${API_BASE_URL}${product.images[0]}` : (product.images?.[0] || 'https://via.placeholder.com/300x400?text=No+Image')} alt={product.name} />
                   <span className="badge">New</span>
                 </div>
                 <div className="product-info"><h3>{product.name}</h3><div className="meta-row"><span>{formatAmount(product.price)}</span><button type="button" disabled={!product.stock} onClick={(event) => { event.stopPropagation(); handleAddToCart(product); }}>{product.stock > 0 ? 'Add to Cart' : 'Out of stock'}</button></div></div>
@@ -348,7 +365,7 @@ export default function App() {
             {products.map((product) => (
               <article className="product-card" key={product._id || product.id} onClick={() => openProductPreview(product)}>
                 <div className="product-image">
-                  <img src={product.images?.[0]?.startsWith('/') ? `${API_URL.replace('/api', '')}${product.images[0]}` : (product.images?.[0] || 'https://via.placeholder.com/300x400?text=No+Image')} alt={product.name} />
+                  <img loading="lazy" width="300" height="400" src={product.images?.[0]?.startsWith('/') ? `${API_BASE_URL}${product.images[0]}` : (product.images?.[0] || 'https://via.placeholder.com/300x400?text=No+Image')} alt={product.name} />
                   <span className="badge">{product.featured ? 'Featured' : 'Available'}</span>
                 </div>
                 <div className="product-info"><h3>{product.name}</h3><div className="meta-row"><span>{formatAmount(product.price)}</span><button type="button" disabled={!product.stock} onClick={(event) => { event.stopPropagation(); handleAddToCart(product); }}>{product.stock > 0 ? 'Add to Cart' : 'Out of stock'}</button></div></div>
@@ -498,18 +515,7 @@ export default function App() {
   };
 
   useEffect(() => {
-    const fetchProducts = async () => {
-      try {
-        const response = await fetch(`${API_URL}/products`);
-        if (response.ok) {
-          const data = await response.json();
-          setProducts(data);
-        }
-      } catch (error) {
-        console.error('Failed to fetch products:', error);
-      }
-    };
-    fetchProducts();
+    // Initial config and products are loaded together in the mount effect above.
   }, []);
 
   const handleAvatarUpload = (event) => {
@@ -1142,12 +1148,27 @@ export default function App() {
         </section>
 
         <section className="product-grid" ref={collectionRef}>
-          {visibleProducts.length > 0 ? (
+          {productsLoading ? (
+            <>
+              {[1, 2, 3, 4].map((item) => (
+                <article className="product-card" key={item} aria-label="Loading product">
+                  <div className="product-image" style={{ background: '#eee6dc', minHeight: 260 }} />
+                  <div className="product-info"><h3 style={{ background: '#eee6dc', height: 20 }}>&nbsp;</h3></div>
+                </article>
+              ))}
+              {serverWaking && <p className="store-loading-message">Waking up the server, one moment...</p>}
+            </>
+          ) : productsError ? (
+            <div className="store-error" role="alert">
+              <p>{productsError}</p>
+              <button type="button" onClick={() => window.location.reload()}>Retry</button>
+            </div>
+          ) : visibleProducts.length > 0 ? (
             visibleProducts.map((product) => (
               <article className="product-card" key={product._id || product.id} onClick={() => openProductPreview(product)}>
                 <div className="product-image">
                   <img 
-                    src={product.images?.[0]?.startsWith('/') ? `${API_URL.replace('/api', '')}${product.images[0]}` : (product.images?.[0] || 'https://via.placeholder.com/300x400?text=No+Image')} 
+                    src={product.images?.[0]?.startsWith('/') ? `${API_BASE_URL}${product.images[0]}` : (product.images?.[0] || 'https://via.placeholder.com/300x400?text=No+Image')} 
                     alt={product.name} 
                   />
                   <span className="badge">{product.featured ? 'Featured' : 'New'}</span>
@@ -1368,7 +1389,7 @@ export default function App() {
             <button className="preview-close-btn" type="button" onClick={() => setSelectedProduct(null)} aria-label="Close product preview">×</button>
             <div className="preview-image-wrap">
               <img
-                src={selectedProduct.images?.[0]?.startsWith('/') ? `${API_URL.replace('/api', '')}${selectedProduct.images[0]}` : (selectedProduct.images?.[0] || 'https://via.placeholder.com/500x600?text=No+Image')}
+                loading="lazy" src={selectedProduct.images?.[0]?.startsWith('/') ? `${API_BASE_URL}${selectedProduct.images[0]}` : (selectedProduct.images?.[0] || 'https://via.placeholder.com/500x600?text=No+Image')}
                 alt={selectedProduct.name}
               />
               <span className="preview-badge">{selectedProduct.featured ? 'Featured piece' : 'Jannat edit'}</span>

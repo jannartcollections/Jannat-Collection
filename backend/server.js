@@ -16,6 +16,10 @@ import newsletterRoutes from './routes/newsletterRoutes.js';
 import uploadRoutes from './routes/uploadRoutes.js';
 import customerRoutes from './routes/customerRoutes.js';
 import configRoutes from './routes/configRoutes.js';
+import helmet from 'helmet';
+import rateLimit from 'express-rate-limit';
+import { getJwtSecret } from './utils/jwt.js';
+import { isDbAvailable } from './services/dataService.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -45,7 +49,10 @@ const uniqueAllowedOrigins = [...new Set(allowedOrigins)];
 
 const isAllowedOrigin = (origin) => {
   if (!origin) return true;
-  return uniqueAllowedOrigins.includes(origin) || origin.endsWith('.vercel.app');
+  if (process.env.NODE_ENV === 'production') {
+    return uniqueAllowedOrigins.includes(origin);
+  }
+  return uniqueAllowedOrigins.includes(origin) || origin === 'http://localhost:5173';
 };
 
 const corsOptions = {
@@ -79,6 +86,7 @@ const startServer = (port) => {
     },
     transports: ['websocket', 'polling'],
   });
+  app.set('io', io);
 
   io.on('connection', (socket) => {
     console.log('Client connected:', socket.id);
@@ -94,29 +102,70 @@ const startServer = (port) => {
 
 const preferredPort = Number(process.env.PORT) || 5001;
 
+app.use(helmet({
+  crossOriginResourcePolicy: { policy: 'cross-origin' },
+  contentSecurityPolicy: process.env.NODE_ENV === 'production' ? undefined : false,
+}));
 app.use(cors(corsOptions));
 app.use(express.json({
-  limit: '50mb',
+  limit: '10mb',
   verify: (req, res, buffer) => {
     req.rawBody = buffer;
   },
 }));
-app.use(express.urlencoded({ limit: '50mb', extended: true }));
+app.use(express.urlencoded({ limit: '10mb', extended: true }));
+
+app.use('/uploads', (req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  next();
+});
+
+const globalLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 300,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+});
+const strictLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 20,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+});
+app.use(globalLimiter);
 
 // Serve static files from public directory
 app.use(express.static(path.join(__dirname, 'public')));
 
 const initializeApp = async () => {
-  startServer(preferredPort);
-
   app.get('/api/health', (req, res) => {
     res.json({
-      status: 'ok',
-      message: 'Jannat Collection backend is running',
+      status: isDbAvailable() ? 'ok' : 'degraded',
+      database: isDbAvailable() ? 'connected' : 'unavailable',
       timestamp: new Date().toISOString(),
     });
   });
 
+  getJwtSecret();
+  try {
+    await connectDB();
+  } catch (error) {
+    console.error(`Database startup failed: ${error.message}`);
+  }
+  await ensureDefaultAdmin();
+  await verifySmtpConnection();
+
+  app.use('/api', (req, res, next) => {
+    if (req.path === '/health') return next();
+    if (!isDbAvailable()) return res.status(503).json({ message: 'Database unavailable' });
+    return next();
+  });
+
+  app.use('/api/auth/login', strictLimiter);
+  app.use('/api/auth/register', strictLimiter);
+  app.use('/api/newsletter', strictLimiter);
+  app.use('/api/complaints', strictLimiter);
+  app.use('/api/orders', strictLimiter);
   app.use('/api/auth', authRoutes);
   app.use('/api/products', productRoutes);
   app.use('/api/orders', orderRoutes);
@@ -127,9 +176,9 @@ const initializeApp = async () => {
   app.use('/api/customers', customerRoutes);
   app.use('/api/config', configRoutes);
 
-  await connectDB();
-  await ensureDefaultAdmin();
-  await verifySmtpConnection();
+  app.use('/uploads', express.static(path.join(__dirname, 'public', 'uploads')));
+
+  startServer(preferredPort);
 };
 
 initializeApp();

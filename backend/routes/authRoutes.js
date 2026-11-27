@@ -1,57 +1,49 @@
 import express from 'express';
 import bcrypt from 'bcryptjs';
-import jwt from 'jsonwebtoken';
 import User from '../models/User.js';
 import { protect } from '../middleware/authMiddleware.js';
 import { isDbAvailable } from '../services/dataService.js';
+import { generateToken } from '../utils/jwt.js';
 
 const router = express.Router();
 
-const DEFAULT_ADMIN = {
-  name: 'Admin User',
-  email: 'admin@jannatcollection.com',
-  password: 'admin123',
-  role: 'admin',
-};
-
-const generateToken = (id, role) =>
-  jwt.sign({ id, role }, process.env.JWT_SECRET || 'jannat-secret-key', {
-    expiresIn: '7d',
-  });
-
 export const ensureDefaultAdmin = async () => {
   if (!isDbAvailable()) {
-    console.warn('Skipping default admin setup because MongoDB is unavailable.');
+    console.warn('Skipping admin setup because MongoDB is unavailable.');
     return;
   }
 
-  try {
-    const existingAdmin = await User.findOne({ email: DEFAULT_ADMIN.email.toLowerCase() });
+  const email = typeof process.env.ADMIN_EMAIL === 'string' ? process.env.ADMIN_EMAIL.trim().toLowerCase() : '';
+  const password = typeof process.env.ADMIN_PASSWORD === 'string' ? process.env.ADMIN_PASSWORD : '';
+  if (!email || !password) {
+    console.warn('ADMIN_EMAIL and ADMIN_PASSWORD are not set; skipping admin seeding.');
+    return;
+  }
+  if (password.length < 12) {
+    throw new Error('ADMIN_PASSWORD must be at least 12 characters');
+  }
 
-    if (!existingAdmin) {
-      const hashedPassword = await bcrypt.hash(DEFAULT_ADMIN.password, 10);
-      await User.create({
-        name: DEFAULT_ADMIN.name,
-        email: DEFAULT_ADMIN.email.toLowerCase(),
-        password: hashedPassword,
-        role: DEFAULT_ADMIN.role,
-      });
-      console.log('Default admin created:', DEFAULT_ADMIN.email);
-    }
-  } catch (error) {
-    console.error('Failed to ensure default admin user:', error.message);
+  const existingAdmin = await User.findOne({ email });
+  if (!existingAdmin) {
+    const hashedPassword = await bcrypt.hash(password, 12);
+    await User.create({ name: 'Admin User', email, password: hashedPassword, role: 'admin' });
+    console.log(`Admin account created for ${email}`);
   }
 };
 
 router.post('/register', async (req, res) => {
-  const { name, email, password, role = 'customer' } = req.body;
+  const { name, email, password } = req.body;
 
-  if (!name || !email || !password) {
+  if (typeof name !== 'string' || typeof email !== 'string' || typeof password !== 'string') {
     return res.status(400).json({ message: 'Name, email and password are required' });
   }
+  if (password.length < 8) {
+    return res.status(400).json({ message: 'Password must be at least 8 characters' });
+  }
+  const normalizedEmail = email.trim().toLowerCase();
 
   try {
-    const existingUser = await User.findOne({ email });
+    const existingUser = await User.findOne({ email: normalizedEmail });
 
     if (existingUser) {
       return res.status(400).json({ message: 'User already exists' });
@@ -60,9 +52,9 @@ router.post('/register', async (req, res) => {
     const hashedPassword = await bcrypt.hash(password, 10);
     const user = await User.create({
       name,
-      email,
+      email: normalizedEmail,
       password: hashedPassword,
-      role,
+      role: 'customer',
     });
 
     return res.status(201).json({
@@ -86,26 +78,16 @@ router.post('/register', async (req, res) => {
 router.post('/login', async (req, res) => {
   const { email, password } = req.body;
 
-  if (!email || !password) {
+  if (typeof email !== 'string' || typeof password !== 'string') {
     return res.status(400).json({ message: 'Email and password are required' });
   }
 
   try {
-    const user = await User.findOne({ email });
-
-    if (!user) {
-      return res.status(404).json({ message: 'User not found' });
-    }
-
-    if (user.suspended) {
-      return res.status(403).json({ message: 'This account has been suspended' });
-    }
-
-    const isMatch = await bcrypt.compare(password, user.password);
-
-    if (!isMatch) {
-      return res.status(401).json({ message: 'Invalid credentials' });
-    }
+    const user = await User.findOne({ email: email.trim().toLowerCase() });
+    const dummyHash = '$2b$12$C6UzMDM.H6dfI/f/IKcEe.DydKq7yWkqQv9kU1l8Q7vXgDq2aZpF2';
+    const isMatch = await bcrypt.compare(password, user?.password || dummyHash);
+    if (!user || !isMatch) return res.status(401).json({ message: 'Invalid email or password' });
+    if (user.suspended) return res.status(403).json({ message: 'This account has been suspended' });
 
     return res.json({
       message: 'Login successful',
@@ -125,27 +107,7 @@ router.post('/login', async (req, res) => {
   }
 });
 
-router.get('/me', async (req, res) => {
-  const authHeader = req.headers.authorization;
-
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return res.status(401).json({ message: 'No token provided' });
-  }
-
-  try {
-    const token = authHeader.split(' ')[1];
-    const decoded = jwt.verify(token, process.env.JWT_SECRET || 'jannat-secret-key');
-    const user = await User.findById(decoded.id).select('-password');
-
-    if (!user) {
-      return res.status(404).json({ message: 'User not found' });
-    }
-
-    return res.json({ user });
-  } catch (error) {
-    return res.status(401).json({ message: 'Invalid token' });
-  }
-});
+router.get('/me', protect, async (req, res) => res.json({ user: req.user }));
 
 router.patch('/profile', protect, async (req, res) => {
   const { name, phone, address, avatar } = req.body;

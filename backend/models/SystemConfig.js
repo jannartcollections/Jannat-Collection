@@ -5,7 +5,7 @@ export const defaultSystemConfig = {
   storeName: 'Jannat Collection',
   logoUrl: '/Brand-logo.jpg',
   tagline: 'Curated fashion for confident living, refined style, and everyday elegance.',
-  currency: 'USD',
+  currency: 'NGN',
   contactEmail: 'hello@jannatcollection.com',
   phone: '+234 800 000 0000',
   address: 'Lagos, Nigeria',

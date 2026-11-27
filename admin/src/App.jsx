@@ -14,6 +14,7 @@ const resolveApiUrl = () => {
 };
 
 const API_URL = resolveApiUrl();
+const API_BASE_URL = API_URL.replace(/\/api$/i, '');
 const defaultCategoryOptions = ['Lace', 'Atampa', 'Passion', 'Shadda', 'Cotton', 'Hijab', 'Abaya'];
 const nigerianStates = [
   'Abia', 'Adamawa', 'Akwa Ibom', 'Anambra', 'Bauchi', 'Bayelsa', 'Benue', 'Borno', 'Cross River', 'Delta',
@@ -25,7 +26,9 @@ const formatAmount = (amount) => `₦${Number(amount || 0).toLocaleString('en-NG
 const formatCurrency = (amount) => formatAmount(amount);
 
 const MiniBarChart = ({ data, color = '#9a6d43' }) => {
-  const maxValue = Math.max(...data.map((item) => item.sales));
+  if (!Array.isArray(data) || data.length === 0) return <p className="empty-state">No sales data yet.</p>;
+  const maxValue = Math.max(...data.map((item) => Number(item.sales) || 0));
+  if (maxValue <= 0) return <p className="empty-state">No sales data yet.</p>;
 
   return (
     <svg viewBox="0 0 320 220" className="mini-chart" role="img" aria-label="Sales chart">
@@ -50,6 +53,7 @@ const MiniBarChart = ({ data, color = '#9a6d43' }) => {
 };
 
 const MiniLineChart = ({ data, color = '#1f1c1a' }) => {
+  if (!Array.isArray(data) || data.length <= 1) return <p className="empty-state">Not enough data for a trend yet.</p>;
   const values = data.map((item) => item.revenue);
   const maxValue = Math.max(...values);
   const minValue = Math.min(...values);
@@ -84,10 +88,10 @@ const MiniLineChart = ({ data, color = '#1f1c1a' }) => {
 };
 
 const stats = [
-  { label: 'Sales Stats', value: '₦0.00', delta: '+0%' },
-  { label: 'Order Count', value: '0', delta: '+0%' },
-  { label: 'Revenue', value: '₦0.00', delta: '+0%' },
-  { label: 'Customers', value: '0', delta: '+0%' },
+  { label: 'Sales Stats', value: 'Live', delta: '' },
+  { label: 'Order Count', value: 'Live', delta: '' },
+  { label: 'Revenue', value: 'Live', delta: '' },
+  { label: 'Customers', value: 'Live', delta: '' },
 ];
 
 const salesData = [];
@@ -143,6 +147,10 @@ export default function App() {
   const [newCategory, setNewCategory] = useState('');
   const [newShippingState, setNewShippingState] = useState('');
   const [newShippingFee, setNewShippingFee] = useState('');
+  const [loginEmail, setLoginEmail] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [loginError, setLoginError] = useState('');
+  const [loginLoading, setLoginLoading] = useState(false);
 
   const categoryOptions = useMemo(() => {
     const configCategories = Array.isArray(systemConfig?.categories) ? systemConfig.categories : [];
@@ -157,65 +165,37 @@ export default function App() {
 
   const ensureAdminSession = async () => {
     const savedToken = localStorage.getItem('adminToken');
-    if (savedToken) {
-      setAdminToken(savedToken);
-      return savedToken;
-    }
+    if (!savedToken) return '';
+    setAdminToken(savedToken);
+    return savedToken;
+  };
 
-    const adminCredentials = {
-      email: 'admin@jannatcollection.com',
-      password: 'admin123',
-    };
-
+  const handleAdminLogin = async (event) => {
+    event.preventDefault();
+    setLoginLoading(true);
+    setLoginError('');
     try {
-      let response = await fetch(`${API_URL}/auth/login`, {
+      const response = await fetch(`${API_URL}/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(adminCredentials),
+        body: JSON.stringify({ email: loginEmail, password: loginPassword }),
       });
-
-      let data = await response.json().catch(() => ({}));
-
-      if (!response.ok && [401, 403, 404].includes(response.status)) {
-        const createResponse = await fetch(`${API_URL}/auth/register`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            name: 'Admin User',
-            email: adminCredentials.email,
-            password: adminCredentials.password,
-            role: 'admin',
-          }),
-        });
-
-        const createData = await createResponse.json().catch(() => ({}));
-
-        if (!createResponse.ok && createData.message !== 'User already exists') {
-          throw new Error(createData.message || 'Admin account could not be created');
-        }
-
-        response = await fetch(`${API_URL}/auth/login`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(adminCredentials),
-        });
-
-        data = await response.json().catch(() => ({}));
-      }
-
-      if (!response.ok) {
-        throw new Error(data.message || 'Admin login failed');
-      }
-
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || 'Invalid email or password');
+      if (data.user?.role !== 'admin') throw new Error('Admin access is required');
       localStorage.setItem('adminToken', data.token);
       setAdminToken(data.token);
-      return data.token;
+      setLoginPassword('');
     } catch (error) {
-      console.error('Admin session bootstrap failed:', error);
-      localStorage.removeItem('adminToken');
-      setAdminToken('');
-      return '';
+      setLoginError(error.message);
+    } finally {
+      setLoginLoading(false);
     }
+  };
+
+  const logoutAdmin = () => {
+    localStorage.removeItem('adminToken');
+    setAdminToken('');
   };
 
   useEffect(() => {
@@ -224,7 +204,7 @@ export default function App() {
         const response = await fetch(`${API_URL}/products`);
         if (response.ok) {
           const data = await response.json();
-          setProducts(data);
+          setProducts(Array.isArray(data) ? data : (data.products || []));
         }
       } catch (error) {
         console.error('Failed to fetch products:', error);
@@ -250,6 +230,10 @@ export default function App() {
           fetch(`${API_URL}/config`, { headers }),
         ]);
 
+        if ([401, 403].includes(ordersResponse.status)) {
+          logoutAdmin();
+          return;
+        }
         if (ordersResponse.ok) setOrders(await ordersResponse.json());
         if (customersResponse.ok) setCustomers(await customersResponse.json());
         if (complaintsResponse.ok) setComplaints(await complaintsResponse.json());
@@ -343,7 +327,7 @@ export default function App() {
 
   useEffect(() => {
     if (!adminToken) return undefined;
-    const socket = io(API_URL.replace('/api', ''), { auth: { token: adminToken } });
+    const socket = io(API_BASE_URL, { auth: { token: adminToken } });
     socket.on('complaint:updated', (updatedComplaint) => {
       setComplaints((current) => {
         const exists = current.some((item) => item._id === updatedComplaint._id);
@@ -1161,6 +1145,21 @@ export default function App() {
         ? 'Admin Analytics'
         : selectedSidebar;
 
+  if (!adminToken) {
+    return (
+      <main style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', background: '#f5eee7' }}>
+        <form onSubmit={handleAdminLogin} className="admin-form-card" style={{ width: 'min(400px, calc(100% - 32px))' }}>
+          <p className="eyebrow">Jannat Collection</p>
+          <h1>Admin login</h1>
+          {loginError && <p role="alert" style={{ color: '#a33' }}>{loginError}</p>}
+          <label>Email<input type="email" value={loginEmail} onChange={(e) => setLoginEmail(e.target.value)} required /></label>
+          <label>Password<input type="password" value={loginPassword} onChange={(e) => setLoginPassword(e.target.value)} required /></label>
+          <button className="primary-btn" type="submit" disabled={loginLoading}>{loginLoading ? 'Signing in...' : 'Sign in'}</button>
+        </form>
+      </main>
+    );
+  }
+
   return (
     <div className="admin-layout">
       <aside className="sidebar">
@@ -1186,7 +1185,7 @@ export default function App() {
         </nav>
 
         <div className="sidebar-footer">
-          <button type="button" className="sidebar-logout-btn">
+          <button type="button" className="sidebar-logout-btn" onClick={logoutAdmin}>
             Logout
           </button>
         </div>

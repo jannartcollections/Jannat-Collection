@@ -6,9 +6,13 @@ const router = express.Router();
 
 router.get('/', async (req, res) => {
   try {
-    const products = await getAllProducts();
-    return res.json(products);
+    res.set('Cache-Control', 'public, max-age=60');
+    const result = await getAllProducts(req.query);
+    return res.json(result);
   } catch (error) {
+    if (error.message === 'Database unavailable') {
+      return res.status(503).json({ message: 'Database unavailable' });
+    }
     return res.status(500).json({ message: error.message || 'Failed to fetch products' });
   }
 });
