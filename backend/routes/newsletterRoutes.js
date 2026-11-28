@@ -5,7 +5,7 @@ import NewsletterSubscriber from '../models/NewsletterSubscriber.js';
 const router = express.Router();
 
 router.post('/', async (req, res) => {
-  if (typeof req.body.email !== 'string') {
+  if (typeof req.body?.email !== 'string') {
     return res.status(400).json({ message: 'A valid email is required' });
   }
   const email = req.body.email.trim().toLowerCase();
@@ -13,20 +13,31 @@ router.post('/', async (req, res) => {
     return res.status(400).json({ message: 'A valid email is required' });
   }
 
-  let subscriber = await NewsletterSubscriber.findOne({ email });
-  if (!subscriber) {
-    subscriber = await NewsletterSubscriber.create({ email, subscriptionCount: 1 });
-  } else {
-    subscriber.subscriptionCount = (subscriber.subscriptionCount || 0) + 1;
-    await subscriber.save();
+  let isNew = false;
+  try {
+    const existing = await NewsletterSubscriber.findOne({ email });
+    if (existing) {
+      await NewsletterSubscriber.updateOne({ email }, { $inc: { subscriptionCount: 1 } });
+    } else {
+      await NewsletterSubscriber.create({ email, subscriptionCount: 1 });
+      isNew = true;
+    }
+  } catch (error) {
+    if (error.code !== 11000) {
+      console.error('Newsletter save failed:', error);
+      return res.status(503).json({ message: 'Unable to save subscription' });
+    }
   }
 
-  if (subscriber.subscriptionCount === 1 && isSmtpConfigured()) {
+  if (isNew && isSmtpConfigured()) {
+    const headers = process.env.UNSUBSCRIBE_EMAIL
+      ? { 'List-Unsubscribe': `<mailto:${process.env.UNSUBSCRIBE_EMAIL}?subject=Unsubscribe>` }
+      : undefined;
     void sendEmail({
       to: email,
       subject: 'Welcome to Jannat Collection',
       text: 'Thank you for subscribing to Jannat Collection.',
-      headers: { 'List-Unsubscribe': `<mailto:${process.env.SMTP_USER}?subject=Unsubscribe>` },
+      headers,
     }).catch((error) => console.error('Newsletter email failed:', error.message));
   }
 
@@ -34,12 +45,17 @@ router.post('/', async (req, res) => {
 });
 
 router.post('/unsubscribe', async (req, res) => {
-  if (typeof req.body.email !== 'string') {
+  if (typeof req.body?.email !== 'string') {
     return res.status(400).json({ message: 'A valid email is required' });
   }
   const email = req.body.email.trim().toLowerCase();
-  await NewsletterSubscriber.deleteOne({ email });
-  return res.json({ message: 'Unsubscribed successfully' });
+  try {
+    await NewsletterSubscriber.deleteOne({ email });
+    return res.json({ message: 'Unsubscribed successfully' });
+  } catch (error) {
+    console.error('Newsletter unsubscribe failed:', error);
+    return res.status(503).json({ message: 'Unable to unsubscribe' });
+  }
 });
 
 export default router;

@@ -1,4 +1,5 @@
 import express from 'express';
+import mongoose from 'mongoose';
 import User from '../models/User.js';
 import Order from '../models/Order.js';
 import { protect, adminOnly } from '../middleware/authMiddleware.js';
@@ -21,11 +22,13 @@ router.get('/', protect, adminOnly, async (req, res) => {
       ...(totalsByUser.get(String(customer._id)) || { orderCount: 0, totalSpend: 0 }),
     })));
   } catch (error) {
-    return res.status(500).json({ message: error.message || 'Failed to fetch customers' });
+    console.error('Fetch customers failed:', error);
+    return res.status(500).json({ message: 'Failed to fetch customers' });
   }
 });
 
 router.patch('/:id/suspension', protect, adminOnly, async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ message: 'Customer not found' });
   const { suspended } = req.body;
 
   if (typeof suspended !== 'boolean') {
@@ -45,7 +48,8 @@ router.patch('/:id/suspension', protect, adminOnly, async (req, res) => {
 
     return res.json(customer);
   } catch (error) {
-    return res.status(500).json({ message: error.message || 'Failed to update customer suspension' });
+    console.error('Update customer suspension failed:', error);
+    return res.status(500).json({ message: 'Failed to update customer suspension' });
   }
 });
 

@@ -880,6 +880,40 @@ body.dark-mode .meta-row button:disabled {
   margin-top: 20px;
 }
 
+/* Loading skeleton */
+.skeleton-card {
+  pointer-events: none;
+  cursor: default;
+}
+
+.skeleton-block,
+.skeleton-line {
+  background: linear-gradient(90deg, #eee6dc 25%, #f7f2ec 50%, #eee6dc 75%);
+  background-size: 200% 100%;
+  animation: skeleton-shimmer 1.25s ease-in-out infinite;
+}
+
+.skeleton-block {
+  min-height: 260px;
+}
+
+.skeleton-line {
+  width: 70%;
+  height: 20px;
+  border-radius: 4px;
+  margin: 10px 0;
+}
+
+.skeleton-line-short {
+  width: 42%;
+  height: 12px;
+}
+
+@keyframes skeleton-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
 .product-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(190px, 1fr));

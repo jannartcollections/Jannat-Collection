@@ -8,9 +8,15 @@ const connectDB = async () => {
     throw new Error('MONGODB_URI is required');
   }
 
-  await mongoose.connect(mongoUri);
-  setDbAvailable(true);
-  console.log('MongoDB connected successfully');
+  setDbAvailable(false);
+  try {
+    await mongoose.connect(mongoUri);
+    setDbAvailable(true);
+    console.log('MongoDB connected successfully');
+  } catch (error) {
+    setDbAvailable(false);
+    throw error;
+  }
 };
 
 export default connectDB;

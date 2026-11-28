@@ -1,61 +1,42 @@
 import User from '../models/User.js';
 import { verifyToken } from '../utils/jwt.js';
 
+const getBearerToken = (req) => {
+  const header = req.headers.authorization;
+  return header && header.startsWith('Bearer ') ? header.split(' ')[1] : null;
+};
+
+const loadUser = async (token) => {
+  const decoded = verifyToken(token);
+  return User.findById(decoded.id).select('-password -avatar');
+};
+
 export const protect = async (req, res, next) => {
-  let token;
-
-  if (req.headers.authorization && req.headers.authorization.startsWith('Bearer ')) {
-    token = req.headers.authorization.split(' ')[1];
-  }
-
-  if (!token) {
-    return res.status(401).json({ message: 'Not authorized, token missing' });
-  }
-
+  const token = getBearerToken(req);
+  if (!token) return res.status(401).json({ message: 'Not authorized, token missing' });
   try {
-    const decoded = verifyToken(token);
-    const user = await User.findById(decoded.id).select('-password');
-
-    if (!user) {
-      return res.status(401).json({ message: 'User not found' });
-    }
-
-    if (user.suspended) {
-      return res.status(403).json({ message: 'This account has been suspended' });
-    }
-
+    const user = await loadUser(token);
+    if (!user) return res.status(401).json({ message: 'Not authorized' });
+    if (user.suspended) return res.status(403).json({ message: 'This account has been suspended' });
     req.user = user;
-    next();
-  } catch (error) {
+    return next();
+  } catch {
     return res.status(401).json({ message: 'Not authorized, invalid token' });
   }
 };
 
 export const optionalProtect = async (req, res, next) => {
-  const authHeader = req.headers.authorization;
-
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return next();
-  }
-
+  const token = getBearerToken(req);
+  if (!token) return next();
   try {
-    const token = authHeader.split(' ')[1];
-    const decoded = verifyToken(token);
-    req.user = await User.findById(decoded.id).select('-password');
-    if (req.user?.suspended) {
-      return res.status(403).json({ message: 'This account has been suspended' });
-    }
-  } catch (error) {
-    return next();
-  }
-
+    const user = await loadUser(token);
+    if (user?.suspended) return res.status(403).json({ message: 'This account has been suspended' });
+    if (user) req.user = user;
+  } catch { /* invalid token: continue as anonymous */ }
   return next();
 };
 
 export const adminOnly = (req, res, next) => {
-  if (req.user && req.user.role === 'admin') {
-    return next();
-  }
-
+  if (req.user && req.user.role === 'admin') return next();
   return res.status(403).json({ message: 'Access denied. Admin only.' });
 };

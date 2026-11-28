@@ -14,7 +14,7 @@ const resolveApiUrl = () => {
 };
 
 const API_URL = resolveApiUrl();
-const API_BASE_URL = API_URL.replace(/\/api$/i, '');
+const API_ROOT = API_URL.replace(/\/api\/?$/, '');
 const defaultCategoryOptions = ['Lace', 'Atampa', 'Passion', 'Shadda', 'Cotton', 'Hijab', 'Abaya'];
 const nigerianStates = [
   'Abia', 'Adamawa', 'Akwa Ibom', 'Anambra', 'Bauchi', 'Bayelsa', 'Benue', 'Borno', 'Cross River', 'Delta',
@@ -94,8 +94,6 @@ const stats = [
   { label: 'Customers', value: 'Live', delta: '' },
 ];
 
-const salesData = [];
-const revenueData = [];
 
 const sideLinks = [
   'Admin Dashboard',
@@ -132,7 +130,7 @@ export default function App() {
   });
   const [productImages, setProductImages] = useState([]);
   const [uploadingImages, setUploadingImages] = useState(false);
-  const [adminToken, setAdminToken] = useState(localStorage.getItem('adminToken') || '');
+  const [adminToken, setAdminToken] = useState(sessionStorage.getItem('adminToken') || '');
   const [orders, setOrders] = useState([]);
   const [customers, setCustomers] = useState([]);
   const [complaints, setComplaints] = useState([]);
@@ -152,6 +150,26 @@ export default function App() {
   const [loginError, setLoginError] = useState('');
   const [loginLoading, setLoginLoading] = useState(false);
 
+  const salesData = useMemo(() => {
+    const buckets = new Map();
+    orders.forEach((order) => {
+      const date = new Date(order.createdAt);
+      const name = Number.isNaN(date.getTime()) ? 'Unknown' : date.toLocaleDateString('en-NG', { month: 'short', day: 'numeric' });
+      buckets.set(name, (buckets.get(name) || 0) + 1);
+    });
+    return [...buckets.entries()].slice(-7).map(([name, sales]) => ({ name, sales }));
+  }, [orders]);
+
+  const revenueData = useMemo(() => {
+    const buckets = new Map();
+    orders.forEach((order) => {
+      const date = new Date(order.createdAt);
+      const name = Number.isNaN(date.getTime()) ? 'Unknown' : date.toLocaleDateString('en-NG', { month: 'short', day: 'numeric' });
+      buckets.set(name, (buckets.get(name) || 0) + Number(order.total || 0));
+    });
+    return [...buckets.entries()].slice(-7).map(([name, revenue]) => ({ name, revenue }));
+  }, [orders]);
+
   const categoryOptions = useMemo(() => {
     const configCategories = Array.isArray(systemConfig?.categories) ? systemConfig.categories : [];
     const productCategories = products
@@ -164,7 +182,7 @@ export default function App() {
   }, [products, systemConfig]);
 
   const ensureAdminSession = async () => {
-    const savedToken = localStorage.getItem('adminToken');
+    const savedToken = sessionStorage.getItem('adminToken');
     if (!savedToken) return '';
     setAdminToken(savedToken);
     return savedToken;
@@ -183,7 +201,7 @@ export default function App() {
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.message || 'Invalid email or password');
       if (data.user?.role !== 'admin') throw new Error('Admin access is required');
-      localStorage.setItem('adminToken', data.token);
+      sessionStorage.setItem('adminToken', data.token);
       setAdminToken(data.token);
       setLoginPassword('');
     } catch (error) {
@@ -194,7 +212,7 @@ export default function App() {
   };
 
   const logoutAdmin = () => {
-    localStorage.removeItem('adminToken');
+    sessionStorage.removeItem('adminToken');
     setAdminToken('');
   };
 
@@ -223,11 +241,12 @@ export default function App() {
       setAdminDataLoading(true);
       const headers = { Authorization: `Bearer ${token}` };
       try {
-        const [ordersResponse, customersResponse, complaintsResponse, configResponse] = await Promise.all([
+        const [ordersResponse, customersResponse, complaintsResponse, configResponse, productsResponse] = await Promise.all([
           fetch(`${API_URL}/orders`, { headers }),
           fetch(`${API_URL}/customers`, { headers }),
           fetch(`${API_URL}/complaints`, { headers }),
           fetch(`${API_URL}/config`, { headers }),
+          fetch(`${API_URL}/products?includeInactive=true`, { headers }),
         ]);
 
         if ([401, 403].includes(ordersResponse.status)) {
@@ -238,6 +257,10 @@ export default function App() {
         if (customersResponse.ok) setCustomers(await customersResponse.json());
         if (complaintsResponse.ok) setComplaints(await complaintsResponse.json());
         if (configResponse.ok) setSystemConfig(await configResponse.json());
+        if (productsResponse.ok) {
+          const data = await productsResponse.json();
+          setProducts(Array.isArray(data) ? data : (data.products || []));
+        }
       } catch (error) {
         console.error('Failed to fetch admin data:', error);
       } finally {
@@ -246,7 +269,7 @@ export default function App() {
     };
 
     fetchAdminData();
-  }, []);
+  }, [adminToken]);
 
   const updateOrderStatus = async (orderId, status) => {
     const token = await ensureAdminSession();
@@ -327,7 +350,7 @@ export default function App() {
 
   useEffect(() => {
     if (!adminToken) return undefined;
-    const socket = io(API_BASE_URL, { auth: { token: adminToken } });
+    const socket = io(API_ROOT, { auth: { token: adminToken } });
     socket.on('complaint:updated', (updatedComplaint) => {
       setComplaints((current) => {
         const exists = current.some((item) => item._id === updatedComplaint._id);
@@ -414,13 +437,14 @@ export default function App() {
       reader.onload = async (event) => {
         try {
           const base64 = event.target.result;
+          const token = await ensureAdminSession();
           const response = await fetch(`${API_URL}/upload`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              file: base64,
-              filename: file.name,
-            }),
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({ file: base64 }),
           });
 
           if (response.ok) {
@@ -788,7 +812,11 @@ export default function App() {
           <div className="admin-form-card">
             <h3>Order Alert</h3>
             <div className="live-list">
-              {adminDataLoading && <p className="empty-state">Loading orders...</p>}
+              {adminDataLoading && (
+                <div className="admin-skeleton-list" aria-label="Loading orders" aria-busy="true">
+                  {[1, 2, 3].map((item) => <div className="admin-skeleton-card" key={item}><span /><span /><span /></div>)}
+                </div>
+              )}
               {!adminDataLoading && orders.filter((order) => ['pending', 'paid'].includes(order.status)).length === 0 && (
                 <p className="empty-state">No orders need attention.</p>
               )}
@@ -892,7 +920,11 @@ export default function App() {
             <h3>Complaint</h3>
             <div className="complaint-workspace">
               <div className="live-list complaint-list">
-                {complaints.length === 0 ? <p className="empty-state">No customer complaints yet.</p> : complaints.map((complaint) => {
+                {adminDataLoading ? (
+                  <div className="admin-skeleton-list" aria-label="Loading complaints" aria-busy="true">
+                    {[1, 2, 3].map((item) => <div className="admin-skeleton-card compact" key={item}><span /><span /></div>)}
+                  </div>
+                ) : complaints.length === 0 ? <p className="empty-state">No customer complaints yet.</p> : complaints.map((complaint) => {
                   const latestMessage = complaint.messages?.[complaint.messages.length - 1];
                   const unread = complaint.messages?.some((message) => !message.readByAdmin && message.senderRole === 'customer');
                   return (

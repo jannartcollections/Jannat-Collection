@@ -4,6 +4,9 @@ import { protect, adminOnly } from '../middleware/authMiddleware.js';
 
 const router = express.Router();
 
+const isSafeUrl = (value) => typeof value === 'string' && (value === '' || /^(https:\/\/|\/(?!\/))[^\s<>"']*$/i.test(value));
+const SOCIAL_KEYS = ['instagram', 'facebook', 'tiktok', 'pinterest'];
+
 const getOrCreateDefaultConfig = async () => {
   try {
     let config = await SystemConfig.findOne({ key: 'default' });
@@ -45,7 +48,8 @@ router.get('/public', async (req, res) => {
     
     return res.json(publicConfig);
   } catch (error) {
-    return res.status(500).json({ message: error.message || 'Failed to fetch configuration' });
+    console.error('Fetch public configuration failed:', error);
+    return res.status(500).json({ message: 'Failed to fetch configuration' });
   }
 });
 
@@ -57,7 +61,8 @@ router.get('/', protect, adminOnly, async (req, res) => {
     }
     return res.json(config);
   } catch (error) {
-    return res.status(500).json({ message: error.message || 'Failed to fetch configuration' });
+    console.error('Fetch configuration failed:', error);
+    return res.status(500).json({ message: 'Failed to fetch configuration' });
   }
 });
 
@@ -82,13 +87,25 @@ router.patch('/', protect, adminOnly, async (req, res) => {
   const updates = {};
   for (const field of allowedFields) {
     if (field in req.body) {
-      if (field === 'currency') {
+      if (field === 'logoUrl') {
+        if (!isSafeUrl(req.body.logoUrl)) return res.status(400).json({ message: 'Logo URL must be https or a /path' });
+        updates.logoUrl = req.body.logoUrl;
+      } else if (field === 'socialLinks') {
+        const links = req.body.socialLinks;
+        if (!links || typeof links !== 'object' || SOCIAL_KEYS.some((key) => links[key] !== undefined && !isSafeUrl(links[key]))) {
+          return res.status(400).json({ message: 'Social links must be https URLs' });
+        }
+        updates.socialLinks = Object.fromEntries(SOCIAL_KEYS.filter((key) => links[key] !== undefined).map((key) => [key, links[key]]));
+      } else if (field === 'currency') {
         if (String(req.body.currency).trim().toUpperCase() !== 'NGN') {
           return res.status(400).json({ message: 'Currency must be NGN' });
         }
         updates.currency = 'NGN';
-      } else if (field === 'categories' && Array.isArray(req.body.categories)) {
-        updates[field] = [...new Set(req.body.categories.map((item) => String(item).trim()).filter(Boolean))];
+      } else if (field === 'categories') {
+        if (!Array.isArray(req.body.categories) || req.body.categories.some((item) => typeof item !== 'string')) {
+          return res.status(400).json({ message: 'Categories must be a list of strings' });
+        }
+        updates[field] = [...new Set(req.body.categories.map((item) => item.trim()).filter(Boolean))];
       } else if (field === 'shippingRates' && Array.isArray(req.body.shippingRates)) {
         const rates = req.body.shippingRates.map((rate) => ({
           state: String(rate.state || '').trim(),
@@ -102,6 +119,17 @@ router.patch('/', protect, adminOnly, async (req, res) => {
           return res.status(400).json({ message: 'Shipping states must be unique' });
         }
         updates[field] = rates;
+      } else if (field === 'returnWindowDays') {
+        if (!Number.isInteger(req.body.returnWindowDays) || req.body.returnWindowDays < 0 || req.body.returnWindowDays > 365) {
+          return res.status(400).json({ message: 'Return window must be between 0 and 365 days' });
+        }
+        updates.returnWindowDays = req.body.returnWindowDays;
+      } else if (field === 'newsletterEnabled') {
+        if (typeof req.body.newsletterEnabled !== 'boolean') return res.status(400).json({ message: 'Newsletter enabled must be true or false' });
+        updates.newsletterEnabled = req.body.newsletterEnabled;
+      } else if (['storeName', 'tagline', 'contactEmail', 'phone', 'address', 'supportHours', 'shippingMessage'].includes(field)) {
+        if (typeof req.body[field] !== 'string') return res.status(400).json({ message: `${field} must be a string` });
+        updates[field] = req.body[field];
       } else {
         updates[field] = req.body[field];
       }
@@ -126,7 +154,8 @@ router.patch('/', protect, adminOnly, async (req, res) => {
 
     return res.json(updatedConfig);
   } catch (error) {
-    return res.status(400).json({ message: error.message || 'Failed to update configuration' });
+    console.error('Update configuration failed:', error);
+    return res.status(400).json({ message: 'Failed to update configuration' });
   }
 });
 

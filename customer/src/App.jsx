@@ -13,7 +13,7 @@ const resolveApiUrl = () => {
 };
 
 const API_URL = resolveApiUrl();
-const API_BASE_URL = API_URL.replace(/\/api$/i, '');
+const API_ROOT = API_URL.replace(/\/api\/?$/, '');
 const defaultStoreCategories = ['Lace', 'Atampa', 'Passion', 'Shadda', 'Cotton', 'Hijab', 'Abaya'];
 const nigerianStates = [
   'Abia', 'Adamawa', 'Akwa Ibom', 'Anambra', 'Bauchi', 'Bayelsa', 'Benue', 'Borno', 'Cross River', 'Delta',
@@ -41,8 +41,17 @@ const categoryMatches = (productCategory, selectedCategory) => {
 };
 const formatAmount = (amount) => `₦${Number(amount || 0).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const resolveAvatarUrl = (avatar) => avatar?.startsWith('/')
-  ? `${API_BASE_URL}${avatar}`
+  ? `${API_ROOT}${avatar}`
   : avatar;
+
+const resolveProductImageUrl = (image, width = 500) => {
+  if (!image) return 'https://via.placeholder.com/300x400?text=No+Image';
+  if (image.startsWith('/')) return `${API_ROOT}${image}`;
+  if (/^https:\/\/res\.cloudinary\.com\/[^/]+\/image\/upload\//.test(image)) {
+    return image.replace('/image/upload/', `/image/upload/w_${width},q_auto,f_auto/`);
+  }
+  return image;
+};
 const getUserInitials = (user) => user?.name
   ?.split(' ')
   .map((namePart) => namePart[0])
@@ -125,6 +134,7 @@ export default function App() {
   }, [isDarkMode]);
 
   useEffect(() => {
+    const controller = new AbortController();
     let wakingTimer;
     const fetchStoreData = async () => {
       setProductsLoading(true);
@@ -132,13 +142,18 @@ export default function App() {
       setServerWaking(false);
       wakingTimer = window.setTimeout(() => setServerWaking(true), 4000);
       try {
-        const [configResponse, productsResponse] = await Promise.all([
-          fetch(`${API_URL}/config/public`),
-          fetch(`${API_URL}/products?page=1&limit=24`),
+        const results = await Promise.allSettled([
+          fetch(`${API_URL}/config/public`, { signal: controller.signal }),
+          fetch(`${API_URL}/products?page=1&limit=24`, { signal: controller.signal }),
         ]);
-        if (!configResponse.ok) throw new Error('Store configuration could not be loaded');
-        if (!productsResponse.ok) throw new Error(productsResponse.status === 503 ? 'The store database is waking up. Please try again.' : 'Products could not be loaded');
-        const [config, productData] = await Promise.all([configResponse.json(), productsResponse.json()]);
+        const [configResult, productsResult] = results;
+        if (configResult.status !== 'fulfilled' || !configResult.value.ok) throw new Error('Store configuration could not be loaded');
+        if (productsResult.status !== 'fulfilled' || !productsResult.value.ok) {
+          throw new Error(productsResult.status === 'fulfilled' && productsResult.value.status === 503
+            ? 'The store database is waking up. Please try again.'
+            : 'Products could not be loaded');
+        }
+        const [config, productData] = await Promise.all([configResult.value.json(), productsResult.value.json()]);
         const nextCategories = Array.isArray(config.categories) && config.categories.length
           ? config.categories
           : defaultStoreCategories;
@@ -146,7 +161,7 @@ export default function App() {
         setShippingRates(Array.isArray(config.shippingRates) ? config.shippingRates : []);
         setProducts(Array.isArray(productData) ? productData : (productData.products || []));
       } catch (error) {
-        setProductsError(error.message || 'Failed to load the store');
+        if (error.name !== 'AbortError') setProductsError(error.message || 'Failed to load the store');
       } finally {
         window.clearTimeout(wakingTimer);
         setServerWaking(false);
@@ -155,7 +170,10 @@ export default function App() {
     };
 
     fetchStoreData();
-    return () => window.clearTimeout(wakingTimer);
+    return () => {
+      window.clearTimeout(wakingTimer);
+      controller.abort();
+    };
   }, []);
 
   useEffect(() => {
@@ -341,7 +359,7 @@ export default function App() {
             {(newestProducts.length ? newestProducts : products).slice(0, 8).map((product) => (
               <article className="product-card" key={product._id || product.id} onClick={() => openProductPreview(product)}>
                 <div className="product-image">
-                  <img loading="lazy" width="300" height="400" src={product.images?.[0]?.startsWith('/') ? `${API_BASE_URL}${product.images[0]}` : (product.images?.[0] || 'https://via.placeholder.com/300x400?text=No+Image')} alt={product.name} />
+                  <img loading="lazy" decoding="async" width="300" height="400" src={resolveProductImageUrl(product.images?.[0], 500)} alt={product.name} />
                   <span className="badge">New</span>
                 </div>
                 <div className="product-info"><h3>{product.name}</h3><div className="meta-row"><span>{formatAmount(product.price)}</span><button type="button" disabled={!product.stock} onClick={(event) => { event.stopPropagation(); handleAddToCart(product); }}>{product.stock > 0 ? 'Add to Cart' : 'Out of stock'}</button></div></div>
@@ -365,7 +383,7 @@ export default function App() {
             {products.map((product) => (
               <article className="product-card" key={product._id || product.id} onClick={() => openProductPreview(product)}>
                 <div className="product-image">
-                  <img loading="lazy" width="300" height="400" src={product.images?.[0]?.startsWith('/') ? `${API_BASE_URL}${product.images[0]}` : (product.images?.[0] || 'https://via.placeholder.com/300x400?text=No+Image')} alt={product.name} />
+                  <img loading="lazy" decoding="async" width="300" height="400" src={resolveProductImageUrl(product.images?.[0], 500)} alt={product.name} />
                   <span className="badge">{product.featured ? 'Featured' : 'Available'}</span>
                 </div>
                 <div className="product-info"><h3>{product.name}</h3><div className="meta-row"><span>{formatAmount(product.price)}</span><button type="button" disabled={!product.stock} onClick={(event) => { event.stopPropagation(); handleAddToCart(product); }}>{product.stock > 0 ? 'Add to Cart' : 'Out of stock'}</button></div></div>
@@ -552,8 +570,8 @@ export default function App() {
         });
         const uploadResponse = await fetch(`${API_URL}/upload`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ file: fileData, filename: profileImageFile.name }),
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ file: fileData }),
         });
         const uploadData = await uploadResponse.json();
         if (!uploadResponse.ok) throw new Error(uploadData.message || 'Profile image upload failed');
@@ -656,7 +674,9 @@ export default function App() {
       const existingItem = prev.find((item) => item._id === product._id);
       if (existingItem) {
         return prev.map((item) =>
-          item._id === product._id ? { ...item, quantity: item.quantity + 1 } : item
+          item._id === product._id
+            ? { ...item, quantity: Math.min(item.quantity + 1, Number(product.stock) || item.quantity) }
+            : item
         );
       }
       return [...prev, { ...product, quantity: 1 }];
@@ -814,10 +834,10 @@ export default function App() {
                     <strong>{formatAmount(order.total)}</strong>
                   </div>
                   <span style={{
-                    background: order.paymentStatus === 'completed' ? '#eaf7ee' : '#f2eee9',
-                    color: order.paymentStatus === 'completed' ? '#1e7d49' : '#5f554f',
+                    background: order.paymentStatus === 'paid' ? '#eaf7ee' : '#f2eee9',
+                    color: order.paymentStatus === 'paid' ? '#1e7d49' : '#5f554f',
                   }}>
-                    {order.paymentStatus === 'completed' ? 'Paid' : 'Pending'}
+                    {order.paymentStatus === 'paid' ? 'Paid' : order.paymentStatus === 'failed' ? 'Failed' : 'Pending'}
                   </span>
                 </div>
               ))
@@ -1150,10 +1170,10 @@ export default function App() {
         <section className="product-grid" ref={collectionRef}>
           {productsLoading ? (
             <>
-              {[1, 2, 3, 4].map((item) => (
-                <article className="product-card" key={item} aria-label="Loading product">
-                  <div className="product-image" style={{ background: '#eee6dc', minHeight: 260 }} />
-                  <div className="product-info"><h3 style={{ background: '#eee6dc', height: 20 }}>&nbsp;</h3></div>
+              {[1, 2, 3, 4, 5, 6, 7, 8].map((item) => (
+                <article className="product-card skeleton-card" key={item} aria-label="Loading product" aria-busy="true">
+                  <div className="product-image skeleton-block" />
+                  <div className="product-info"><h3 className="skeleton-line" /> <p className="skeleton-line skeleton-line-short" /></div>
                 </article>
               ))}
               {serverWaking && <p className="store-loading-message">Waking up the server, one moment...</p>}
@@ -1168,8 +1188,11 @@ export default function App() {
               <article className="product-card" key={product._id || product.id} onClick={() => openProductPreview(product)}>
                 <div className="product-image">
                   <img 
-                    src={product.images?.[0]?.startsWith('/') ? `${API_BASE_URL}${product.images[0]}` : (product.images?.[0] || 'https://via.placeholder.com/300x400?text=No+Image')} 
-                    alt={product.name} 
+                    src={resolveProductImageUrl(product.images?.[0], 500)}
+                    decoding="async"
+                    width="300"
+                    height="400"
+                    alt={product.name}
                   />
                   <span className="badge">{product.featured ? 'Featured' : 'New'}</span>
                 </div>
@@ -1389,7 +1412,7 @@ export default function App() {
             <button className="preview-close-btn" type="button" onClick={() => setSelectedProduct(null)} aria-label="Close product preview">×</button>
             <div className="preview-image-wrap">
               <img
-                loading="lazy" src={selectedProduct.images?.[0]?.startsWith('/') ? `${API_BASE_URL}${selectedProduct.images[0]}` : (selectedProduct.images?.[0] || 'https://via.placeholder.com/500x600?text=No+Image')}
+                loading="lazy" decoding="async" width="500" height="600" src={resolveProductImageUrl(selectedProduct.images?.[0], 800)}
                 alt={selectedProduct.name}
               />
               <span className="preview-badge">{selectedProduct.featured ? 'Featured piece' : 'Jannat edit'}</span>

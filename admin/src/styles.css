@@ -438,6 +438,48 @@ textarea {
   color: #b44232;
 }
 
+/* Loading skeletons */
+.admin-skeleton-list {
+  display: grid;
+  gap: 10px;
+}
+
+.admin-skeleton-card {
+  min-height: 88px;
+  border-radius: 8px;
+  padding: 16px;
+  display: grid;
+  gap: 10px;
+  background: linear-gradient(90deg, #eee8e2 25%, #faf7f3 50%, #eee8e2 75%);
+  background-size: 200% 100%;
+  animation: admin-skeleton-shimmer 1.25s ease-in-out infinite;
+}
+
+.admin-skeleton-card.compact {
+  min-height: 58px;
+}
+
+.admin-skeleton-card span {
+  display: block;
+  width: 72%;
+  height: 10px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.72);
+}
+
+.admin-skeleton-card span:nth-child(2) {
+  width: 48%;
+}
+
+.admin-skeleton-card span:last-child {
+  width: 88%;
+}
+
+@keyframes admin-skeleton-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
 .empty-state {
   color: var(--muted);
   margin: 0;
