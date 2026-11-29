@@ -1,6 +1,7 @@
 import express from 'express';
 import mongoose from 'mongoose';
 import Order from '../models/Order.js';
+import Product from '../models/Product.js';
 import { protect, adminOnly } from '../middleware/authMiddleware.js';
 
 const router = express.Router();
@@ -42,6 +43,17 @@ router.patch('/:id/status', protect, adminOnly, async (req, res) => {
     if (status) {
       if (existing.status === 'cancelled' && status !== 'cancelled') {
         return res.status(400).json({ message: 'A cancelled order status cannot be changed backwards' });
+      }
+      if (status === 'cancelled' && existing.status !== 'cancelled') {
+        const claimed = await Order.findOneAndUpdate(
+          { _id: req.params.id, stockDecremented: true },
+          { $set: { stockDecremented: false } }
+        );
+        if (claimed) {
+          for (const item of claimed.items) {
+            await Product.updateOne({ _id: item.productId }, { $inc: { stock: item.quantity } });
+          }
+        }
       }
       updates.status = status;
     }

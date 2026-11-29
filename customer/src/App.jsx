@@ -2,7 +2,7 @@ import { useMemo, useState, useEffect, useRef } from 'react';
 
 const resolveApiUrl = () => {
   const rawValue = (import.meta.env.VITE_API_URL || '').trim();
-  const placeholderPattern = /YOUR-RENDER-BACKEND|your-render-backend|example\.com|localhost:5001/i;
+  const placeholderPattern = /YOUR-RENDER-BACKEND|your-render-backend|example\.com/i;
 
   if (!rawValue || placeholderPattern.test(rawValue)) {
     console.warn('VITE_API_URL is missing or still using a placeholder value. Falling back to localhost for local development.');
@@ -14,6 +14,7 @@ const resolveApiUrl = () => {
 
 const API_URL = resolveApiUrl();
 const API_ROOT = API_URL.replace(/\/api\/?$/, '');
+const PAGE_SIZE = 48;
 const defaultStoreCategories = ['Lace', 'Atampa', 'Passion', 'Shadda', 'Cotton', 'Hijab', 'Abaya'];
 const nigerianStates = [
   'Abia', 'Adamawa', 'Akwa Ibom', 'Anambra', 'Bauchi', 'Bayelsa', 'Benue', 'Borno', 'Cross River', 'Delta',
@@ -40,9 +41,15 @@ const categoryMatches = (productCategory, selectedCategory) => {
     && [...selectedSet].every((token) => productSet.has(token));
 };
 const formatAmount = (amount) => `₦${Number(amount || 0).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const resolveAvatarUrl = (avatar) => avatar?.startsWith('/')
-  ? `${API_ROOT}${avatar}`
-  : avatar;
+const resolveAvatarUrl = (avatar) => {
+  if (typeof avatar !== 'string' || avatar.startsWith('data:')) return '';
+  return avatar.startsWith('/') ? `${API_ROOT}${avatar}` : avatar;
+};
+const sanitizeUserAvatar = (user) => (
+  typeof user?.avatar === 'string' && user.avatar.startsWith('data:')
+    ? { ...user, avatar: '' }
+    : user
+);
 
 const resolveProductImageUrl = (image, width = 500) => {
   if (!image) return 'https://via.placeholder.com/300x400?text=No+Image';
@@ -64,6 +71,9 @@ export default function App() {
   const [products, setProducts] = useState([]);
   const [productsLoading, setProductsLoading] = useState(true);
   const [productsError, setProductsError] = useState('');
+  const [hasMoreProducts, setHasMoreProducts] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadMoreError, setLoadMoreError] = useState('');
   const [serverWaking, setServerWaking] = useState(false);
   const [activeTab, setActiveTab] = useState('Profile');
   const [isLoggedIn, setIsLoggedIn] = useState(false);
@@ -115,6 +125,8 @@ export default function App() {
   const [storeCategories, setStoreCategories] = useState(defaultStoreCategories);
   const [shippingRates, setShippingRates] = useState([]);
   const collectionRef = useRef(null);
+  const productPageRef = useRef(1);
+  const loadingMoreRef = useRef(false);
 
   const categoryOptions = useMemo(() => {
     const productCategories = products
@@ -144,7 +156,7 @@ export default function App() {
       try {
         const results = await Promise.allSettled([
           fetch(`${API_URL}/config/public`, { signal: controller.signal }),
-          fetch(`${API_URL}/products?page=1&limit=24`, { signal: controller.signal }),
+          fetch(`${API_URL}/products?page=1&limit=${PAGE_SIZE}`, { signal: controller.signal }),
         ]);
         const [configResult, productsResult] = results;
         if (configResult.status !== 'fulfilled' || !configResult.value.ok) throw new Error('Store configuration could not be loaded');
@@ -159,13 +171,22 @@ export default function App() {
           : defaultStoreCategories;
         setStoreCategories(nextCategories);
         setShippingRates(Array.isArray(config.shippingRates) ? config.shippingRates : []);
-        setProducts(Array.isArray(productData) ? productData : (productData.products || []));
+        const firstPage = Array.isArray(productData)
+          ? productData
+          : Array.isArray(productData?.products) ? productData.products : [];
+        setProducts(firstPage);
+        productPageRef.current = 1;
+        setHasMoreProducts(firstPage.length === PAGE_SIZE);
       } catch (error) {
-        if (error.name !== 'AbortError') setProductsError(error.message || 'Failed to load the store');
+        if (!controller.signal.aborted && error.name !== 'AbortError') {
+          setProductsError(error.message || 'Failed to load the store');
+        }
       } finally {
         window.clearTimeout(wakingTimer);
-        setServerWaking(false);
-        setProductsLoading(false);
+        if (!controller.signal.aborted) {
+          setServerWaking(false);
+          setProductsLoading(false);
+        }
       }
     };
 
@@ -175,6 +196,39 @@ export default function App() {
       controller.abort();
     };
   }, []);
+
+  const loadMoreProducts = async () => {
+    if (loadingMoreRef.current || !hasMoreProducts) return;
+    loadingMoreRef.current = true;
+    setLoadingMore(true);
+    setLoadMoreError('');
+    try {
+      const nextPage = productPageRef.current + 1;
+      const response = await fetch(`${API_URL}/products?page=${nextPage}&limit=${PAGE_SIZE}`);
+      if (!response.ok) throw new Error('Could not load more products');
+      const data = await response.json();
+      const list = Array.isArray(data) ? data : Array.isArray(data?.products) ? data.products : [];
+      setProducts((previous) => {
+        const seen = new Set(previous.map((product) => String(product._id || product.id)));
+        const additions = [];
+        for (const product of list) {
+          const id = String(product._id || product.id);
+          if (!seen.has(id)) {
+            seen.add(id);
+            additions.push(product);
+          }
+        }
+        return [...previous, ...additions];
+      });
+      productPageRef.current = nextPage;
+      setHasMoreProducts(list.length === PAGE_SIZE);
+    } catch (error) {
+      setLoadMoreError(error.message || 'Could not load more products');
+    } finally {
+      loadingMoreRef.current = false;
+      setLoadingMore(false);
+    }
+  };
 
   useEffect(() => {
     if (window.location.pathname !== '/payment/callback') return;
@@ -483,7 +537,8 @@ export default function App() {
     const user = localStorage.getItem('currentUser');
     if (token && user) {
       setIsLoggedIn(true);
-      const userData = JSON.parse(user);
+      const userData = sanitizeUserAvatar(JSON.parse(user));
+      localStorage.setItem('currentUser', JSON.stringify(userData));
       setCurrentUser(userData);
       setProfileForm((prev) => ({
         ...prev,
@@ -560,7 +615,11 @@ export default function App() {
     setProfileSaving(true);
     setProfileMessage('');
     try {
-      let avatar = currentUser?.avatar || '';
+      const profileUpdate = {
+        name: profileForm.name,
+        phone: profileForm.phone,
+        address: profileForm.address,
+      };
       if (profileImageFile) {
         const fileData = await new Promise((resolve, reject) => {
           const reader = new FileReader();
@@ -575,25 +634,21 @@ export default function App() {
         });
         const uploadData = await uploadResponse.json();
         if (!uploadResponse.ok) throw new Error(uploadData.message || 'Profile image upload failed');
-        avatar = uploadData.url;
+        profileUpdate.avatar = uploadData.url;
       }
 
       const response = await fetch(`${API_URL}/auth/profile`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({
-          name: profileForm.name,
-          phone: profileForm.phone,
-          address: profileForm.address,
-          avatar,
-        }),
+        body: JSON.stringify(profileUpdate),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || 'Profile update failed');
 
-      localStorage.setItem('currentUser', JSON.stringify(data.user));
-      setCurrentUser(data.user);
-      setProfileImage(resolveAvatarUrl(data.user.avatar) || getUserInitials(data.user));
+      const savedUser = sanitizeUserAvatar(data.user);
+      localStorage.setItem('currentUser', JSON.stringify(savedUser));
+      setCurrentUser(savedUser);
+      setProfileImage(resolveAvatarUrl(savedUser.avatar) || getUserInitials(savedUser));
       setProfileImageFile(null);
       setProfileMessage('✓ Profile updated successfully');
       setTimeout(() => setProfileMessage(''), 3000);
@@ -629,31 +684,33 @@ export default function App() {
         return;
       }
 
+      const user = sanitizeUserAvatar(data.user);
+
       // Store token and user info
       localStorage.setItem('authToken', data.token);
-      localStorage.setItem('currentUser', JSON.stringify(data.user));
+      localStorage.setItem('currentUser', JSON.stringify(user));
 
-      setCurrentUser(data.user);
+      setCurrentUser(user);
       setIsLoggedIn(true);
       setShowProfile(true);
       setShowLoginModal(false);
       setAuthFormData({ name: '', email: '', password: '' });
       setProfileForm((prev) => ({
         ...prev,
-        name: data.user.name || '',
-        email: data.user.email || '',
-        phone: data.user.phone || '',
-        address: data.user.address || '',
+        name: user.name || '',
+        email: user.email || '',
+        phone: user.phone || '',
+        address: user.address || '',
       }));
       setCheckoutDetails((prev) => ({
         ...prev,
-        name: data.user.name || '',
-        email: data.user.email || '',
-        phone: data.user.phone || prev.phone,
-        address: data.user.address || prev.address,
+        name: user.name || '',
+        email: user.email || '',
+        phone: user.phone || prev.phone,
+        address: user.address || prev.address,
       }));
 
-      setProfileImage(resolveAvatarUrl(data.user.avatar) || getUserInitials(data.user));
+      setProfileImage(resolveAvatarUrl(user.avatar) || getUserInitials(user));
       if (openSupportAfterLogin) {
         setOpenSupportAfterLogin(false);
         setActiveInfoPage('');
@@ -1217,6 +1274,14 @@ export default function App() {
             </p>
           )}
         </section>
+        {!productsLoading && !productsError && hasMoreProducts && (
+          <div style={{ display: 'flex', justifyContent: 'center', marginTop: '24px' }}>
+            <button className="primary-btn" type="button" onClick={loadMoreProducts} disabled={loadingMore}>
+              {loadingMore ? 'Loading products...' : 'Load more products'}
+            </button>
+          </div>
+        )}
+        {loadMoreError && <p role="alert" style={{ textAlign: 'center' }}>{loadMoreError}</p>}
       </main>
 
         </>

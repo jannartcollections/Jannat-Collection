@@ -5,6 +5,16 @@ import { protect, adminOnly } from '../middleware/authMiddleware.js';
 const router = express.Router();
 
 const isSafeUrl = (value) => typeof value === 'string' && (value === '' || /^(https:\/\/|\/(?!\/))[^\s<>"']*$/i.test(value));
+const isSafeSocialUrl = (value) => {
+  if (typeof value !== 'string') return false;
+  if (value === '') return true;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && Boolean(url.hostname);
+  } catch {
+    return false;
+  }
+};
 const SOCIAL_KEYS = ['instagram', 'facebook', 'tiktok', 'pinterest'];
 
 const getOrCreateDefaultConfig = async () => {
@@ -92,7 +102,8 @@ router.patch('/', protect, adminOnly, async (req, res) => {
         updates.logoUrl = req.body.logoUrl;
       } else if (field === 'socialLinks') {
         const links = req.body.socialLinks;
-        if (!links || typeof links !== 'object' || SOCIAL_KEYS.some((key) => links[key] !== undefined && !isSafeUrl(links[key]))) {
+        if (!links || typeof links !== 'object' || Array.isArray(links)
+            || SOCIAL_KEYS.some((key) => links[key] !== undefined && !isSafeSocialUrl(links[key]))) {
           return res.status(400).json({ message: 'Social links must be https URLs' });
         }
         updates.socialLinks = Object.fromEntries(SOCIAL_KEYS.filter((key) => links[key] !== undefined).map((key) => [key, links[key]]));
@@ -120,10 +131,14 @@ router.patch('/', protect, adminOnly, async (req, res) => {
         }
         updates[field] = rates;
       } else if (field === 'returnWindowDays') {
-        if (!Number.isInteger(req.body.returnWindowDays) || req.body.returnWindowDays < 0 || req.body.returnWindowDays > 365) {
+        const rawDays = req.body.returnWindowDays;
+        const days = typeof rawDays === 'number' || (typeof rawDays === 'string' && rawDays.trim() !== '')
+          ? Number(rawDays)
+          : NaN;
+        if (!Number.isInteger(days) || days < 0 || days > 365) {
           return res.status(400).json({ message: 'Return window must be between 0 and 365 days' });
         }
-        updates.returnWindowDays = req.body.returnWindowDays;
+        updates.returnWindowDays = days;
       } else if (field === 'newsletterEnabled') {
         if (typeof req.body.newsletterEnabled !== 'boolean') return res.status(400).json({ message: 'Newsletter enabled must be true or false' });
         updates.newsletterEnabled = req.body.newsletterEnabled;

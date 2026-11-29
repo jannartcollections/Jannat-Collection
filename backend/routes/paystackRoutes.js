@@ -55,15 +55,20 @@ const calculateOrder = async (items, state) => {
 
 const markOrderPaid = async (order) => {
   const updated = await Order.findOneAndUpdate(
-    { _id: order._id, stockDecremented: false, paymentStatus: { $ne: 'paid' } },
+    { _id: order._id, stockDecremented: { $ne: true }, paymentStatus: { $ne: 'paid' } },
     [{ $set: {
       paymentStatus: 'paid',
       status: { $cond: [{ $eq: ['$status', 'pending'] }, 'paid', '$status'] },
-      stockDecremented: true,
+      stockDecremented: { $ne: ['$status', 'cancelled'] },
     } }],
     { new: true }
   );
   if (!updated) return order;
+
+  if (!updated.stockDecremented) {
+    console.warn(`Payment received for cancelled order ${updated._id}: refund the customer manually`);
+    return updated;
+  }
 
   for (const item of updated.items) {
     const result = await Product.updateOne(
@@ -128,7 +133,7 @@ router.post('/initialize', optionalProtect, async (req, res) => {
 
 router.get('/verify/:reference', async (req, res) => {
   const { reference } = req.params;
-  if (!/^[A-Za-z0-9_.=-]{1,100}$/.test(reference || '')) {
+  if (typeof reference !== 'string' || !reference.trim() || !/^[A-Za-z0-9_.=-]{1,100}$/.test(reference)) {
     return res.status(400).json({ verified: false, message: 'Invalid payment reference' });
   }
   try {
@@ -160,16 +165,18 @@ router.post('/webhook', async (req, res) => {
       || !crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expected))) {
     return res.sendStatus(401);
   }
+  const { event, data } = req.body ?? {};
+  const reference = data?.reference;
+  if (typeof reference !== 'string' || !reference.trim() || !/^[A-Za-z0-9_.=-]{1,100}$/.test(reference)) {
+    return res.sendStatus(400);
+  }
   try {
-    const { event, data } = req.body ?? {};
-    if (typeof data?.reference === 'string') {
-      const order = await Order.findOne({ paymentReference: data.reference });
-      if (order && data.currency === order.paymentCurrency && Number(data.amount) === order.paymentAmount) {
-        if (event === 'charge.success') {
-          await markOrderPaid(order);
-        } else if (event === 'charge.failed' && order.paymentStatus !== 'paid') {
-          await Order.updateOne({ _id: order._id, paymentStatus: { $ne: 'paid' } }, { $set: { paymentStatus: 'failed' } });
-        }
+    const order = await Order.findOne({ paymentReference: reference });
+    if (order && data.currency === order.paymentCurrency && Number(data.amount) === order.paymentAmount) {
+      if (event === 'charge.success') {
+        await markOrderPaid(order);
+      } else if (event === 'charge.failed' && order.paymentStatus !== 'paid') {
+        await Order.updateOne({ _id: order._id, paymentStatus: { $ne: 'paid' } }, { $set: { paymentStatus: 'failed' } });
       }
     }
     return res.sendStatus(200);

@@ -23,7 +23,7 @@ export const pickProductFields = (body = {}) =>
 
 export const getAllProducts = async ({ includeInactive = false, page, limit } = {}) => {
   requireDatabase();
-  const query = Product.find(includeInactive ? {} : { isActive: true }).sort({ createdAt: -1 }).lean();
+  const query = Product.find(includeInactive ? {} : { isActive: true }).sort({ createdAt: -1, _id: -1 }).lean();
   if (limit) {
     const safeLimit = Math.min(Math.max(1, Number(limit) || 24), 100);
     const safePage = Math.max(1, Number(page) || 1);

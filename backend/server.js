@@ -106,11 +106,6 @@ app.use((req, res, next) => {
   next();
 });
 
-app.use('/uploads', (req, res, next) => {
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  next();
-});
-
 /* ---------- Rate limiting (one limiter per purpose) ---------- */
 const makeLimiter = (limit, extra = {}) => rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -135,7 +130,12 @@ const uploadLimiter = makeLimiter(30);
 app.use(globalLimiter);
 
 /* ---------- Static files ---------- */
-app.use(express.static(path.join(__dirname, 'public')));
+const staticOptions = {
+  dotfiles: 'ignore',
+  index: false,
+  setHeaders: (res) => res.setHeader('X-Content-Type-Options', 'nosniff'),
+};
+app.use(express.static(path.join(__dirname, 'public'), staticOptions));
 
 /* ---------- Health (always available, even when the DB is down) ---------- */
 app.get('/api/health', (req, res) => {
@@ -159,6 +159,8 @@ app.use('/api', (req, res, next) => {
 app.post('/api/auth/login', loginLimiter);
 app.post('/api/auth/register', registerLimiter);
 app.post('/api/newsletter', newsletterLimiter);
+app.post('/api/newsletter/unsubscribe', newsletterLimiter);
+app.get('/api/newsletter/unsubscribe', newsletterLimiter);
 app.post('/api/complaints', complaintLimiter);
 app.post('/api/paystack/initialize', checkoutLimiter);
 app.get('/api/paystack/verify/:reference', verifyLimiter);
@@ -176,7 +178,7 @@ app.use('/api/customers', customerRoutes);
 app.use('/api/config', configRoutes);
 
 /* ---------- Upload static files ---------- */
-app.use('/uploads', express.static(path.join(__dirname, 'public', 'uploads')));
+app.use('/uploads', express.static(path.join(__dirname, 'public', 'uploads'), staticOptions));
 
 /* ---------- Error handling ---------- */
 app.use('/api', (req, res) => {

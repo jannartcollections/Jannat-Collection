@@ -3,7 +3,7 @@ import { io } from 'socket.io-client';
 
 const resolveApiUrl = () => {
   const rawValue = (import.meta.env.VITE_API_URL || '').trim();
-  const placeholderPattern = /YOUR-RENDER-BACKEND|your-render-backend|example\.com|localhost:5001/i;
+  const placeholderPattern = /YOUR-RENDER-BACKEND|your-render-backend|example\.com/i;
 
   if (!rawValue || placeholderPattern.test(rawValue)) {
     console.warn('VITE_API_URL is missing or still using a placeholder value. Falling back to localhost for local development.');
@@ -350,7 +350,13 @@ export default function App() {
 
   useEffect(() => {
     if (!adminToken) return undefined;
-    const socket = io(API_ROOT, { auth: { token: adminToken } });
+    const socket = io(API_ROOT, {
+      auth: { token: adminToken },
+      transports: ['websocket', 'polling'],
+    });
+    socket.on('connect_error', (error) => {
+      if (/Authentication|Invalid authentication/i.test(error.message)) logoutAdmin();
+    });
     socket.on('complaint:updated', (updatedComplaint) => {
       setComplaints((current) => {
         const exists = current.some((item) => item._id === updatedComplaint._id);
@@ -1007,7 +1013,7 @@ export default function App() {
                   <fieldset className="settings-section">
                     <legend>Commerce Rules</legend>
                     <label>Shipping message<textarea rows="2" value={systemConfig.shippingMessage || ''} onChange={(e) => setSystemConfig({...systemConfig, shippingMessage: e.target.value})} maxLength="500" /></label>
-                    <label>Return window (days)<input type="number" value={systemConfig.returnWindowDays || 14} onChange={(e) => setSystemConfig({...systemConfig, returnWindowDays: Math.max(0, parseInt(e.target.value) || 0)})} min="0" max="365" /></label>
+                    <label>Return window (days)<input type="number" value={systemConfig.returnWindowDays ?? 14} onChange={(e) => setSystemConfig({...systemConfig, returnWindowDays: Math.max(0, parseInt(e.target.value) || 0)})} min="0" max="365" /></label>
                     <label style={{display: 'flex', alignItems: 'center', gap: '8px'}}><input type="checkbox" checked={systemConfig.newsletterEnabled} onChange={(e) => setSystemConfig({...systemConfig, newsletterEnabled: e.target.checked})} /> Enable newsletter</label>
                   </fieldset>
 
@@ -1179,11 +1185,11 @@ export default function App() {
 
   if (!adminToken) {
     return (
-      <main style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', background: '#f5eee7' }}>
-        <form onSubmit={handleAdminLogin} className="admin-form-card" style={{ width: 'min(400px, calc(100% - 32px))' }}>
+      <main className="admin-login-page">
+        <form onSubmit={handleAdminLogin} className="admin-login-card">
           <p className="eyebrow">Jannat Collection</p>
           <h1>Admin login</h1>
-          {loginError && <p role="alert" style={{ color: '#a33' }}>{loginError}</p>}
+          {loginError && <p className="admin-login-error" role="alert">{loginError}</p>}
           <label>Email<input type="email" value={loginEmail} onChange={(e) => setLoginEmail(e.target.value)} required /></label>
           <label>Password<input type="password" value={loginPassword} onChange={(e) => setLoginPassword(e.target.value)} required /></label>
           <button className="primary-btn" type="submit" disabled={loginLoading}>{loginLoading ? 'Signing in...' : 'Sign in'}</button>
